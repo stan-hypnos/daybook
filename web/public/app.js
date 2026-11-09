@@ -434,7 +434,7 @@ async function shrinkImage(file) {
    点进某一块时才露出这一块的源码，写完回车/点到别处就重新排版。 */
 
 const IMG_MD_RE = /!\[([^\]]*)\]\(([^)\s]+)\)(?:\{width=(\d+)\})?/g;
-const edState = { editing: null };
+const edState = { editing: null, selectAll: false };
 const PLACEHOLDER =
   '今天发生了什么？\n\n支持 Markdown：# 标题、**加粗**、- 列表、> 引用、`代码`\n\n截图直接 ⌘V 粘贴，就在这儿显示';
 
@@ -677,8 +677,21 @@ function placeCaret(root, offset) {
   }
 }
 
+/** 选中整个编辑区（跨块）。块是各自的编辑宿主，浏览器默认只选得到一块，
+ *  这里手动建一个覆盖全部内容的 Range，复制时再换回 Markdown 源码。 */
+function selectAllEditor() {
+  commitEditing();
+  const range = document.createRange();
+  range.selectNodeContents(els.editor);
+  const sel = window.getSelection();
+  sel.removeAllRanges();
+  sel.addRange(range);
+  edState.selectAll = true;
+}
+
 function enterEdit(blk, ev, caretAtEnd) {
   if (!blk || edState.editing === blk) return;
+  edState.selectAll = false;
   commitEditing();
   const src = blk.dataset.src || '';
   let vis = null;
@@ -1296,8 +1309,47 @@ function bind() {
 
     const blk = e.target.closest('.blk');
     if (!blk || blk === edState.editing) return;
+    edState.selectAll = false;
     e.preventDefault();
     enterEdit(blk, e);
+  });
+
+  // ⌘A / Ctrl+A：整篇全选（块是各自的编辑宿主，浏览器默认只选得中当前一块）
+  document.addEventListener('keydown', (e) => {
+    if (!(e.metaKey || e.ctrlKey)) return;
+    if (e.key.toLowerCase() !== 'a' || e.altKey) return;
+    const insideEditor = els.editor.contains(document.activeElement) || edState.editing || edState.selectAll;
+    if (!insideEditor) return;
+    // 光标在别的输入框（心情、天气、标签、搜索）时就别抢
+    const el = document.activeElement;
+    if (el && el !== document.body && !els.editor.contains(el) && !edState.selectAll) return;
+    e.preventDefault();
+    selectAllEditor();
+  });
+
+  // 整篇选中后按 ⌘C / Ctrl+C：直接把 Markdown 源码送进剪贴板
+  // （浏览器默认的复制只会给排过版的纯文本，Markdown 符号全丢）
+  document.addEventListener('keydown', (e) => {
+    if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
+    if (e.key.toLowerCase() !== 'c' || !edState.selectAll) return;
+    const text = getEditorMarkdown();
+    if (!text) return;
+    e.preventDefault();
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).catch(() => {});
+    }
+  });
+
+  // 全选状态下复制，给的是 Markdown 原文，不是排过版的 HTML 文本
+  els.editor.addEventListener('copy', (e) => {
+    if (!edState.selectAll) return;
+    const text = getEditorMarkdown();
+    if (!text) return;
+    e.preventDefault();
+    if (e.clipboardData) {
+      e.clipboardData.setData('text/plain', text);
+      e.clipboardData.setData('text/markdown', text);
+    }
   });
 
   // 点到编辑器外面就把这一段收尾排版
@@ -1309,7 +1361,10 @@ function bind() {
     const inside = path.length
       ? path.includes(els.editor)
       : els.editor.contains(e.target);
-    if (!inside) commitEditing();
+    if (!inside) {
+      edState.selectAll = false;
+      commitEditing();
+    }
   });
 
   els.editor.addEventListener('dragover', (e) => {
