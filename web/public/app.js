@@ -677,6 +677,38 @@ function placeCaret(root, offset) {
   }
 }
 
+/** 块内可见文本的长度（跳过图片节点，和 placeCaret 的偏移口径一致） */
+function visibleTextLen(root) {
+  let n = 0;
+  const walk = (node) => {
+    for (const c of node.childNodes) {
+      if (c.nodeType === 3) n += c.nodeValue.length;
+      else if (c.nodeType === 1 && !(c.classList && c.classList.contains('ed-img'))) walk(c);
+    }
+  };
+  walk(root);
+  return n;
+}
+
+/** 光标是否停在块的最前面（前面既没有字也没有图） */
+function caretAtBlockStart(blk) {
+  const sel = window.getSelection();
+  if (!sel || !sel.rangeCount) return false;
+  const r = sel.getRangeAt(0);
+  if (!r.collapsed || !blk.contains(r.startContainer)) return false;
+  try {
+    const head = document.createRange();
+    head.setStart(blk, 0);
+    head.setEnd(r.startContainer, r.startOffset);
+    const frag = head.cloneContents();
+    if (frag.textContent.replace(/\u200b/g, '').length) return false;
+    if (frag.querySelector && frag.querySelector('img')) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** 选中整个编辑区（跨块）。块是各自的编辑宿主，浏览器默认只选得到一块，
  *  这里手动建一个覆盖全部内容的 Range，复制时再换回 Markdown 源码。 */
 function selectAllEditor() {
@@ -1269,6 +1301,29 @@ function bind() {
       paintBlock(prev);
       enterEdit(prev, null, true);
       els.editor.dispatchEvent(new Event('input', { bubbles: true }));
+      return;
+    }
+
+    // 段首退格（这一段有内容）：并到上一段的末尾，光标停在拼接处
+    if (e.key === 'Backspace' && !e.altKey && !e.metaKey && !e.ctrlKey && caretAtBlockStart(blk)) {
+      const prev = blk.previousElementSibling;
+      e.preventDefault();
+      if (!prev) return;
+      const prevSrc = prev.dataset.src || '';
+      // 上一段是代码块时别乱并，免得把围栏拼坏
+      if (/^```/.test(prevSrc.trim())) return;
+      let curSrc = nodeToMarkdown(blk).replace(/\n+$/, '');
+      // 自己是列表项：并进上一项时把自己行首的符号去掉
+      curSrc = curSrc.replace(/^\s*([-*+]|\d+[.)])\s+/, '');
+      if (!curSrc.trim()) return;
+      edState.editing = null;
+      blk.remove();
+      enterEdit(prev, null, false);
+      const at = visibleTextLen(prev);
+      prev.appendChild(sourceNodes(curSrc));
+      placeCaret(prev, at);
+      els.editor.dispatchEvent(new Event('input', { bubbles: true }));
+      return;
     }
   });
 
