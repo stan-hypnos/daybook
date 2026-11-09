@@ -473,14 +473,20 @@ body {
   padding: 14px 32px 40px;
   caret-color: var(--accent);
   overflow-y: auto;
-  white-space: pre-wrap;
   word-break: break-word;
   overflow-wrap: anywhere;
 }
 
 /* 空文档时把占位提示画出来（contenteditable 没有 placeholder 属性） */
-#editor:empty::before,
-#editor.is-empty::before {
+#editor:empty::before {
+  content: attr(data-placeholder);
+  color: var(--ink-faint);
+  white-space: pre-wrap;
+  pointer-events: none;
+}
+
+/* 空日记的占位提示挂在唯一那个空段落上，避免和内容重叠 */
+.blk.is-placeholder::before {
   content: attr(data-placeholder);
   color: var(--ink-faint);
   white-space: pre-wrap;
@@ -791,3 +797,84 @@ mark { background: var(--accent-soft); color: var(--accent); border-radius: 3px;
 .tidy-row b { font-variant-numeric: tabular-nums; color: var(--ink); font-weight: 600; }
 .tidy-time { color: var(--accent); font-variant-numeric: tabular-nums; }
 .tidy-raw { color: var(--ink-faint); font-size: 11px; }
+
+
+/* ---- 块级实时渲染编辑器 ---- */
+
+.blk {
+  position: relative;
+  margin: 0 0 16px;
+  border-radius: 5px;
+  cursor: text;
+  min-height: 1.4em;
+}
+
+/* 正在编辑的那一段显示源码 */
+.blk.is-editing {
+  white-space: pre-wrap;
+  outline: none;
+  background: color-mix(in srgb, var(--ink) 3%, transparent);
+  box-shadow: -6px 0 0 0 color-mix(in srgb, var(--accent) 55%, transparent);
+  padding-left: 6px;
+  margin-left: -6px;
+}
+.blk.is-editing:focus-visible { outline: none; }
+
+#editor .blk h1,
+#editor .blk h2,
+#editor .blk h3 { font-weight: 600; line-height: 1.5; margin: 0 0 2px; }
+#editor .blk h1 { font-size: 25px; }
+#editor .blk h2 { font-size: 20px; }
+#editor .blk h3 { font-size: 17.5px; }
+#editor .blk p { margin: 0; }
+#editor .blk ul,
+#editor .blk ol { margin: 0; padding-left: 1.3em; }
+#editor .blk li { margin: 2px 0; }
+#editor .blk blockquote {
+  margin: 0;
+  padding-left: 12px;
+  border-left: 3px solid var(--line);
+  color: var(--ink-soft);
+}
+#editor .blk code {
+  font-family: var(--mono-font, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 13px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  padding: 1px 4px;
+}
+#editor .blk pre {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 10px 12px;
+  overflow-x: auto;
+  line-height: 1.65;
+  margin: 4px 0;
+}
+#editor .blk pre code {
+  background: none;
+  border: none;
+  padding: 0;
+  font-size: 13px;
+}
+#editor .blk a { color: var(--accent); }
+#editor .blk strong { font-weight: 600; }
+#editor .blk hr { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
+
+/* 侧栏「展开全部」 */
+.fold-bar {
+  display: flex;
+  justify-content: flex-end;
+  padding: 0 20px 6px;
+}
+.fold-bar .link {
+  font-size: 11.5px;
+  color: var(--ink-faint);
+  background: none;
+  border: none;
+  cursor: pointer;
+  padding: 2px 0;
+}
+.fold-bar .link:hover { color: var(--accent); }

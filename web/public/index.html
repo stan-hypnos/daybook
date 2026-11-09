@@ -44,13 +44,14 @@
     </div>
 
     <div class="stats" id="stats"></div>
+    <div class="fold-bar">
+      <button id="btnExpandAll" class="link" title="一键展开所有年月">展开全部</button>
+    </div>
 
     <div class="entry-list" id="entryList"></div>
 
     <footer class="sidebar-foot">
       <button id="btnImport" class="ghost">导入</button>
-      <button id="btnTidy" class="ghost">整理</button>
-      <button id="btnTheme" class="ghost">主题</button>
       <button id="btnExport" class="ghost">导出</button>
       <button id="btnLock" class="ghost">锁定</button>
     </footer>
@@ -71,7 +72,6 @@
         <button id="btnPaper" class="btn" title="换个纸色">纸色</button>
         <button id="btnTypeset" class="btn" title="一键排版">排版</button>
         <button id="btnToday" class="btn">今天</button>
-        <button id="btnPreview" class="btn">预览</button>
       </div>
 
       <div class="popover" id="paperPop" hidden>
@@ -132,8 +132,7 @@
     </div>
 
     <div class="editor-wrap">
-      <div id="editor" class="editor" contenteditable="true" spellcheck="true" data-placeholder="今天发生了什么？&#10;&#10;支持 Markdown：# 标题、**加粗**、- 列表、&gt; 引用、`代码`&#10;&#10;截图直接 ⌘V 粘贴，就在这儿显示"></div>
-      <div id="previewPane" class="preview" hidden></div>
+      <div id="editor" class="editor" contenteditable="false" spellcheck="true" data-placeholder="今天发生了什么？&#10;&#10;支持 Markdown：# 标题、**加粗**、- 列表、&gt; 引用、`代码`&#10;&#10;截图直接 ⌘V 粘贴，就在这儿显示"></div>
     </div>
 
     <footer class="statusbar">
@@ -161,24 +160,6 @@
     <div class="modal-actions">
       <button id="pwCancel" class="btn">取消</button>
       <button id="pwSave" class="primary">保存</button>
-    </div>
-  </div>
-</div>
-
-<!-- 整理过往日记 -->
-<div class="modal" id="tidyModal" hidden>
-  <div class="modal-card wide">
-    <h3>整理过往日记</h3>
-    <p class="modal-note">先扫描、看清楚，再动手。每次执行前都会把现有密文整份备份到 <code>.daybook/backup-*</code>，不满意可以整份还原。</p>
-    <div class="tidy-tabs">
-      <button id="tabTime" class="btn is-on">补时间标签</button>
-      <button id="tabDup" class="btn">删重复内容</button>
-    </div>
-    <div class="tidy-result" id="tidyResult">点下面「扫描」，先看看有多少篇要处理。</div>
-    <div class="modal-actions">
-      <button id="tidyClose" class="btn">关闭</button>
-      <button id="tidyScan" class="btn">扫描</button>
-      <button id="tidyApply" class="primary" hidden>确认执行</button>
     </div>
   </div>
 </div>

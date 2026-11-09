@@ -23,12 +23,9 @@ const els = {
   time: $('time'),
   tags: $('tags'),
   editor: $('editor'),
-  preview: $('previewPane'),
   wordCount: $('wordCount'),
   saveState: $('saveState'),
   btnToday: $('btnToday'),
-  btnPreview: $('btnPreview'),
-  btnTheme: $('btnTheme'),
   btnExport: $('btnExport'),
   btnLock: $('btnLock'),
   btnPassword: $('btnPassword'),
@@ -62,21 +59,13 @@ const els = {
   tsBlank: $('tsBlank'),
   tsHint: $('tsHint'),
   tsRun: $('tsRun'),
-  btnTidy: $('btnTidy'),
-  tidyModal: $('tidyModal'),
-  tabTime: $('tabTime'),
-  tabDup: $('tabDup'),
-  tidyResult: $('tidyResult'),
-  tidyClose: $('tidyClose'),
-  tidyScan: $('tidyScan'),
-  tidyApply: $('tidyApply'),
+  btnExpandAll: $('btnExpandAll'),
 };
 
 const state = {
   entries: [],
   current: null,
   dirty: false,
-  previewOn: false,
   saveTimer: null,
   saving: false,
   lastSavedAt: null,
@@ -118,10 +107,41 @@ function isOpen(kind, id) {
   return false;
 }
 
+function foldTargets() {
+  const years = new Set();
+  const months = new Set();
+  for (const e of state.entries) {
+    years.add(e.date.slice(0, 4));
+    months.add(e.date.slice(0, 7));
+  }
+  return { years: [...years], months: [...months] };
+}
+
+function allExpanded() {
+  const { years, months } = foldTargets();
+  return years.every((y) => isOpen('year', y)) && months.every((m) => isOpen('month', m));
+}
+
+/** 一键展开/收起所有年月 */
+function expandAll(open) {
+  const { years, months } = foldTargets();
+  for (const y of years) state.fold[foldKey('year', y)] = open;
+  for (const m of months) state.fold[foldKey('month', m)] = open;
+  saveFold();
+  renderList();
+  syncExpandBtn();
+}
+
+function syncExpandBtn() {
+  if (!els.btnExpandAll) return;
+  els.btnExpandAll.textContent = allExpanded() ? '收起全部' : '展开全部';
+}
+
 function toggleFold(kind, id) {
   state.fold[foldKey(kind, id)] = !isOpen(kind, id);
   saveFold();
   renderList();
+  syncExpandBtn();
 }
 
 /** 打开某天时，把它所在的年、月都展开，不然左栏看不见它 */
@@ -303,6 +323,7 @@ function renderList() {
   }
   els.list.innerHTML = html;
   els.list.scrollTop = scrollTop;
+  syncExpandBtn();
 }
 
 function renderStats() {
@@ -333,12 +354,6 @@ function countWords(text) {
 
 function updateWordCount() {
   els.wordCount.textContent = `${countWords(getEditorMarkdown())} 字`;
-}
-
-function updatePreview() {
-  if (!state.previewOn) return;
-  const src = getEditorMarkdown().trim();
-  els.preview.innerHTML = src ? MD.render(src) : `<div class="preview-empty">预览区。左边写下内容，这里会实时排好版。</div>`;
 }
 
 function setSaveState(kind) {
@@ -414,9 +429,14 @@ async function shrinkImage(file) {
   return canvas.toDataURL(keepPng ? 'image/png' : 'image/jpeg', 0.9);
 }
 
-/* ---- 编辑器：Markdown 文本 + 内联图片（所见即所得） ---- */
+/* ---- 块级实时 Markdown 编辑器 ----
+   每一段是一个块：平时按 Markdown 渲染好显示（标题大、*加粗*变粗、列表有圆点、图片是真图），
+   点进某一块时才露出这一块的源码，写完回车/点到别处就重新排版。 */
 
 const IMG_MD_RE = /!\[([^\]]*)\]\(([^)\s]+)\)(?:\{width=(\d+)\})?/g;
+const edState = { editing: null };
+const PLACEHOLDER =
+  '今天发生了什么？\n\n支持 Markdown：# 标题、**加粗**、- 列表、> 引用、`代码`\n\n截图直接 ⌘V 粘贴，就在这儿显示';
 
 function imgMarkdown(node) {
   const w = Number(node.dataset.w) || 0;
@@ -442,8 +462,8 @@ function makeImgNode(alt, src, width) {
   return wrap;
 }
 
-/** 编辑器内容 → Markdown 源码 */
-function getEditorMarkdown() {
+/** DOM（块或任意容器）→ Markdown 源码 */
+function nodeToMarkdown(root) {
   const walk = (node) => {
     let out = '';
     node.childNodes.forEach((c) => {
@@ -467,71 +487,310 @@ function getEditorMarkdown() {
     });
     return out;
   };
-  return walk(els.editor).replace(/\u200b/g, '');
+  return walk(root).replace(/\u200b/g, '');
 }
 
-/** Markdown 源码 → 编辑器内容（图片语法变成真正的图片） */
-function setEditorMarkdown(body) {
-  const ed = els.editor;
-  ed.textContent = '';
-  const src = String(body || '');
+/** 按空行切段，代码围栏里的空行不切 */
+function splitBlocks(src) {
+  const lines = String(src || '').replace(/\r\n?/g, '\n').split('\n');
+  const out = [];
+  let cur = [];
+  let fence = false;
+  for (const line of lines) {
+    if (/^```/.test(line.trim())) fence = !fence;
+    if (!fence && /^\s*$/.test(line)) {
+      if (cur.length) {
+        out.push(cur.join('\n'));
+        cur = [];
+      }
+      continue;
+    }
+    cur.push(line);
+  }
+  if (cur.length) out.push(cur.join('\n'));
+  return out.filter((b) => b.trim().length);
+}
+
+function paintBlock(blk) {
+  blk.classList.remove('is-editing');
+  blk.removeAttribute('contenteditable');
+  const src = blk.dataset.src || '';
+  blk.innerHTML = src.trim() ? MD.render(src) : '<br>';
+}
+
+function blockNode(src) {
+  const blk = document.createElement('div');
+  blk.className = 'blk';
+  blk.dataset.src = src || '';
+  paintBlock(blk);
+  return blk;
+}
+
+/** 源码 → 编辑用节点（图片就显示成图） */
+function sourceNodes(src) {
+  const frag = document.createDocumentFragment();
   let last = 0;
   let m;
   IMG_MD_RE.lastIndex = 0;
   while ((m = IMG_MD_RE.exec(src))) {
-    if (m.index > last) ed.appendChild(document.createTextNode(src.slice(last, m.index)));
-    ed.appendChild(makeImgNode(m[1], m[2], Number(m[3]) || 0));
+    if (m.index > last) frag.appendChild(document.createTextNode(src.slice(last, m.index)));
+    frag.appendChild(makeImgNode(m[1], m[2], Number(m[3]) || 0));
     last = m.index + m[0].length;
   }
-  if (last < src.length) ed.appendChild(document.createTextNode(src.slice(last)));
-  ed.classList.toggle('is-empty', !src.trim());
+  if (last < src.length) frag.appendChild(document.createTextNode(src.slice(last)));
+  return frag;
 }
 
-/** 在光标处插入一个图片块，并把光标放到下一行 */
-function insertNodeAtCaret(node) {
-  const ed = els.editor;
-  ed.focus();
-  const sel = window.getSelection();
-  const inside = sel.rangeCount && ed.contains(sel.anchorNode);
-
-  if (!inside) {
-    if (ed.textContent || ed.querySelector('.ed-img')) ed.appendChild(document.createTextNode('\n'));
-    ed.appendChild(node);
-    ed.appendChild(document.createTextNode('\n'));
-    return;
+/** 渲染态里点在第几个字（用于进入编辑时把光标放对地方） */
+function visibleIndexAtPoint(blk, x, y) {
+  let range = null;
+  if (document.caretRangeFromPoint) range = document.caretRangeFromPoint(x, y);
+  else if (document.caretPositionFromPoint) {
+    const p = document.caretPositionFromPoint(x, y);
+    if (p) {
+      range = document.createRange();
+      range.setStart(p.offsetNode, p.offset);
+    }
   }
+  if (!range || !blk.contains(range.startContainer)) return null;
+  const pre = document.createRange();
+  pre.selectNodeContents(blk);
+  try {
+    pre.setEnd(range.startContainer, range.startOffset);
+  } catch {
+    return null;
+  }
+  let n = 0;
+  pre.cloneContents().childNodes.forEach((c) => {
+    if (c.nodeType === 3) n += c.nodeValue.length;
+    else if (c.nodeName !== 'IMG' && !(c.classList && c.classList.contains('md-img'))) n += c.textContent.length;
+  });
+  return n;
+}
 
+/** 可见字符序号 → 源码下标（跳过 ** ` [] (url) # 之类看不见的标记） */
+function visibleIndexToSource(src, vis) {
+  let vi = 0;
+  let si = 0;
+  const n = src.length;
+  while (si < n && vi < vis) {
+    const ch = src[si];
+    if (ch === '!' && src[si + 1] === '[') {
+      const m = /^!\[[^\]]*\]\([^)\s]+\)(?:\{width=\d+\})?/.exec(src.slice(si));
+      if (m) {
+        si += m[0].length;
+        continue;
+      }
+    }
+    if (src.startsWith('**', si)) {
+      si += 2;
+      continue;
+    }
+    if (ch === '*' || ch === '`') {
+      si += 1;
+      continue;
+    }
+    if (ch === '[') {
+      const m = /^\[([^\]]*)\]\(([^)\s]+)\)/.exec(src.slice(si));
+      if (m) {
+        const label = m[1];
+        if (vi + label.length <= vis) {
+          vi += label.length;
+          si += m[0].length;
+          continue;
+        }
+        si += 1 + (vis - vi);
+        vi = vis;
+        break;
+      }
+    }
+    if (si === 0 || src[si - 1] === '\n') {
+      const m = /^(#{1,3}\s+|>\s?|[-*+]\s+|\d+[.)]\s+)/.exec(src.slice(si));
+      if (m) {
+        si += m[0].length;
+        continue;
+      }
+    }
+    if (ch === '\n') {
+      si += 1;
+      continue;
+    }
+    vi += 1;
+    si += 1;
+  }
+  return si;
+}
+
+function placeCaret(root, offset) {
+  let acc = 0;
+  let done = false;
+  const walk = (node) => {
+    for (const c of node.childNodes) {
+      if (done) return;
+      if (c.nodeType === 3) {
+        const len = c.nodeValue.length;
+        if (acc + len >= offset) {
+          const r = document.createRange();
+          r.setStart(c, Math.max(0, offset - acc));
+          r.collapse(true);
+          const sel = window.getSelection();
+          sel.removeAllRanges();
+          sel.addRange(r);
+          done = true;
+          return;
+        }
+        acc += len;
+      } else if (c.nodeType === 1 && !(c.classList && c.classList.contains('ed-img'))) {
+        walk(c);
+      }
+    }
+  };
+  walk(root);
+  if (!done) {
+    const r = document.createRange();
+    r.selectNodeContents(root);
+    r.collapse(false);
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(r);
+  }
+}
+
+function enterEdit(blk, ev, caretAtEnd) {
+  if (!blk || edState.editing === blk) return;
+  commitEditing();
+  const src = blk.dataset.src || '';
+  let vis = null;
+  if (ev) vis = visibleIndexAtPoint(blk, ev.clientX, ev.clientY);
+  blk.innerHTML = '';
+  blk.appendChild(sourceNodes(src));
+  blk.setAttribute('contenteditable', 'true');
+  blk.classList.add('is-editing');
+  edState.editing = blk;
+  els.editor.classList.remove('is-empty');
+  blk.focus();
+  if (vis == null) placeCaret(blk, caretAtEnd ? src.length : 0);
+  else placeCaret(blk, visibleIndexToSource(src, vis));
+}
+
+/** 收尾：把编辑中的块存回源码并重新排版 */
+function commitEditing() {
+  const blk = edState.editing;
+  if (!blk) return;
+  edState.editing = null;
+  const src = nodeToMarkdown(blk).replace(/\n+$/, '');
+  blk.dataset.src = src;
+  paintBlock(blk);
+}
+
+function getEditorMarkdown() {
+  const blocks = Array.from(els.editor.querySelectorAll('.blk'));
+  const parts = blocks.map((b) => (b === edState.editing ? nodeToMarkdown(b) : b.dataset.src || ''));
+  const text = parts.join('\n\n').replace(/\n{3,}/g, '\n\n').trim();
+  return text ? text + '\n' : '';
+}
+
+function setEditorMarkdown(body) {
+  edState.editing = null;
+  const ed = els.editor;
+  ed.innerHTML = '';
+  const parts = splitBlocks(body);
+  if (!parts.length) parts.push('');
+  parts.forEach((p) => ed.appendChild(blockNode(p)));
+  const blank = !String(body || '').trim();
+  ed.classList.toggle('is-empty', blank);
+  const only = ed.querySelector('.blk');
+  if (only) {
+    only.classList.toggle('is-placeholder', blank);
+    if (blank) only.dataset.placeholder = PLACEHOLDER;
+  }
+}
+
+/** 光标处回车：把后半截切出去，另起一段 */
+function splitAtCaret() {
+  const blk = edState.editing;
+  if (!blk) return;
+  const sel = window.getSelection();
+  if (!sel.rangeCount) return;
   const range = sel.getRangeAt(0);
-  range.deleteContents();
-  range.insertNode(node);
-  const after = document.createTextNode('\n');
-  node.parentNode.insertBefore(after, node.nextSibling);
+  const tailRange = document.createRange();
+  tailRange.setStart(range.endContainer, range.endOffset);
+  tailRange.setEndAfter(blk.lastChild || blk);
+  const frag = tailRange.extractContents();
+  const tailBox = document.createElement('div');
+  tailBox.appendChild(frag);
+  const tail = nodeToMarkdown(tailBox).replace(/^\n+/, '');
+  const head = nodeToMarkdown(blk).replace(/\n+$/, '');
 
-  const nr = document.createRange();
-  nr.setStartAfter(after);
-  nr.collapse(true);
-  sel.removeAllRanges();
-  sel.addRange(nr);
-  ed.dispatchEvent(new Event('input'));
+  const headSrc = head;
+  blk.dataset.src = headSrc;
+  blk.textContent = '';
+  blk.appendChild(sourceNodes(headSrc));
+  blk.setAttribute('contenteditable', 'true');
+  blk.classList.add('is-editing');
+
+  const prefix = listPrefix(headSrc);
+  const nb = blockNode(prefix + tail);
+  blk.parentNode.insertBefore(nb, blk.nextSibling);
+  edState.editing = null;
+  paintBlock(blk);
+  enterEdit(nb, null, false);
+  els.editor.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+function listPrefix(src) {
+  const t = String(src || '').trim();
+  const m = /^([-*+]|\d+[.)])\s+/.exec(t);
+  if (!m) return '';
+  if (/^\d/.test(m[1])) {
+    const n = parseInt(m[1], 10) + 1;
+    return m[1].replace(/^\d+/, String(n)) + ' ';
+  }
+  return m[1] + ' ';
+}
+
+function ensureBlock() {
+  let blk = els.editor.querySelector('.blk');
+  if (!blk) {
+    blk = blockNode('');
+    els.editor.appendChild(blk);
+  }
+  return blk;
+}
+
+function insertNodeAtCaret(node) {
+  let blk = edState.editing;
+  if (!blk) blk = ensureBlock();
+  const sel = window.getSelection();
+  const inside = edState.editing && sel.rangeCount && blk.contains(sel.anchorNode);
+  if (!inside) {
+    if (blk.textContent || blk.querySelector('.ed-img')) blk.appendChild(document.createTextNode('\n'));
+    blk.appendChild(node);
+    blk.appendChild(document.createTextNode('\n'));
+  } else {
+    const range = sel.getRangeAt(0);
+    range.deleteContents();
+    range.insertNode(node);
+    const after = document.createTextNode('\n');
+    node.parentNode.insertBefore(after, node.nextSibling);
+    const nr = document.createRange();
+    nr.setStartAfter(after);
+    nr.collapse(true);
+    sel.removeAllRanges();
+    sel.addRange(nr);
+  }
+  els.editor.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
 async function uploadImages(files) {
   const list = Array.from(files).filter((f) => f && f.type && f.type.startsWith('image/'));
   if (!list.length) return;
-  const ed = els.editor;
-  const hadFocus = document.activeElement === ed;
   for (const file of list) {
     try {
       setSaveState('saving');
       const dataUrl = await shrinkImage(file);
       const res = await api('/api/asset', { method: 'POST', body: JSON.stringify({ data: dataUrl }) });
-      if (hadFocus) {
-        insertNodeAtCaret(makeImgNode('图片', res.url, 0));
-      } else {
-        ed.appendChild(makeImgNode('图片', res.url, 0));
-        ed.appendChild(document.createTextNode('\n'));
-        ed.dispatchEvent(new Event('input'));
-      }
+      insertNodeAtCaret(makeImgNode('图片', res.url, 0));
       setSaveState('idle');
     } catch (err) {
       setSaveState('error');
@@ -541,15 +800,30 @@ async function uploadImages(files) {
   }
 }
 
-/** 改第 idx 张图的宽度（预览区和编辑区共用这个序号） */
-function setImageWidth(idx, width) {
-  const nodes = els.editor.querySelectorAll('.ed-img');
-  const node = nodes[idx];
-  if (!node) return;
-  node.dataset.w = String(width);
-  const img = node.querySelector('img');
-  if (img) img.style.width = width + 'px';
-  els.editor.dispatchEvent(new Event('input'));
+/** 拖图柄松手：改这一块源码里第 idx 张图的宽度 */
+function setImageWidth(blk, idx, width) {
+  if (!blk) return;
+  if (blk === edState.editing) {
+    const nodes = blk.querySelectorAll('.ed-img');
+    const node = nodes[idx];
+    if (!node) return;
+    node.dataset.w = String(width);
+    const img = node.querySelector('img');
+    if (img) img.style.width = width + 'px';
+    els.editor.dispatchEvent(new Event('input', { bubbles: true }));
+    return;
+  }
+  let i = 0;
+  blk.dataset.src = String(blk.dataset.src || '').replace(
+    /!\[([^\]]*)\]\(([^)\s]+)\)(?:\{width=\d+\})?/g,
+    (m) => {
+      const hit = i++ === idx;
+      if (!hit) return m;
+      return m.replace(/\{width=\d+\}$/, '') + `{width=${width}}`;
+    }
+  );
+  paintBlock(blk);
+  els.editor.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
 /* ------------------------------ 纸色 ------------------------------ */
@@ -600,12 +874,7 @@ function renderSwatches() {
       </span>
       <span class="swatch-name">${p.name}</span>
     </button>`;
-  els.paperSwatches.innerHTML =
-    PAPERS.map(swatch).join('') +
-    `<button class="swatch ${cur === 'none' ? 'is-on' : ''}" data-paper="none" title="跟随深浅主题">
-      <span class="swatch-chip is-auto"><span class="swatch-ink"></span></span>
-      <span class="swatch-name">跟随主题</span>
-    </button>`;
+  els.paperSwatches.innerHTML = PAPERS.map(swatch).join('');
 }
 
 /* ------------------------------ 排版助手 ------------------------------ */
@@ -665,120 +934,12 @@ function runTypeset() {
     showBanner('已经很整齐了，这一版没有需要动的地方。');
     return;
   }
-  const caret = sel.rangeCount && ed.contains(sel.anchorNode) ? sel.getRangeAt(0).startOffset : 0;
   setEditorMarkdown(out.replace(/\n$/, ''));
-  try {
-    const r = document.createRange();
-    const first = ed.firstChild;
-    if (first && first.nodeType === 3) {
-      r.setStart(first, Math.min(caret, first.nodeValue.length));
-      r.collapse(true);
-      sel.removeAllRanges();
-      sel.addRange(r);
-    }
-  } catch {
-    /* 光标放不回去就算了 */
-  }
-  ed.dispatchEvent(new Event('input'));
+  els.editor.dispatchEvent(new Event('input'));
   els.typesetPop.hidden = true;
   showBanner('全文已整理：空格、标点、空行都顺过了。');
   ed.focus();
 }
-
-/* ------------------------------ 整理过往日记 ------------------------------ */
-
-let tidyMode = 'time';
-let tidyCandidates = [];
-
-function setTidyMode(mode) {
-  tidyMode = mode;
-  els.tabTime.classList.toggle('is-on', mode === 'time');
-  els.tabDup.classList.toggle('is-on', mode === 'dup');
-  tidyCandidates = [];
-  els.tidyApply.hidden = true;
-  els.tidyResult.innerHTML =
-    mode === 'time'
-      ? '点「扫描」，看看有多少篇旧日记能从正文里认出时间。'
-      : '点「扫描」，看看哪些篇里同一段内容被复制了两遍。';
-}
-
-async function scanTidy() {
-  els.tidyScan.disabled = true;
-  els.tidyScan.textContent = '扫描中…';
-  els.tidyResult.textContent = '正在解锁并逐篇检查…';
-  try {
-    if (state.dirty) await saveNow();
-    const action = tidyMode === 'time' ? 'timestamps' : 'duplicates';
-    const res = await api('/api/tidy', { method: 'POST', body: JSON.stringify({ action }) });
-    tidyCandidates = res.candidates || [];
-    if (!tidyCandidates.length) {
-      els.tidyApply.hidden = true;
-      els.tidyResult.innerHTML =
-        tidyMode === 'time'
-          ? `扫过 ${res.total} 篇，没有发现可补的时间。`
-          : `扫过 ${res.total} 篇，没有发现整段重复。`;
-      return;
-    }
-    if (tidyMode === 'time') {
-      els.tidyResult.innerHTML =
-        `<div class="tidy-count">${tidyCandidates.length} 篇能从正文里认出时间（共 ${res.total} 篇）</div>` +
-        `<div class="tidy-list">` +
-        tidyCandidates
-          .map(
-            (c) =>
-              `<div class="tidy-row"><b>${c.date}</b><span class="tidy-time">${c.time}</span><span class="tidy-raw">来自第 ${c.line} 行「${MD.esc(c.raw)}」</span></div>`
-          )
-          .join('') +
-        `</div>`;
-    } else {
-      els.tidyResult.innerHTML =
-        `<div class="tidy-count">${tidyCandidates.length} 篇发现重复内容（共 ${res.total} 篇）</div>` +
-        `<div class="tidy-list">` +
-        tidyCandidates
-          .map(
-            (c) =>
-              `<div class="tidy-row"><b>${c.date}</b><span class="tidy-time">${c.chars} 字 · ${c.ratio}%</span><span class="tidy-raw">第 ${c.secondLine} 行起重复了第 ${c.firstLine} 行那段「${MD.esc(c.preview)}…」</span></div>`
-          )
-          .join('') +
-        `</div>`;
-    }
-    els.tidyApply.hidden = false;
-    els.tidyApply.textContent = `确认执行（${tidyCandidates.length} 篇）`;
-  } catch (err) {
-    els.tidyResult.textContent = '扫描失败：' + err.message;
-  } finally {
-    els.tidyScan.disabled = false;
-    els.tidyScan.textContent = '扫描';
-  }
-}
-
-async function applyTidy() {
-  if (!tidyCandidates.length) return;
-  const label = tidyMode === 'time' ? '补时间' : '删重复';
-  if (!window.confirm(`确认对 ${tidyCandidates.length} 篇执行「${label}」？\n执行前会把现有密文整份备份到 .daybook/backup-*。`)) return;
-  els.tidyApply.disabled = true;
-  els.tidyApply.textContent = '执行中…';
-  try {
-    const action = tidyMode === 'time' ? 'timestamps-apply' : 'duplicates-apply';
-    const dates = tidyCandidates.map((c) => c.date);
-    const res = await api('/api/tidy', { method: 'POST', body: JSON.stringify({ action, dates }) });
-    els.tidyResult.innerHTML =
-      `<div class="tidy-count">完成：${
-        tidyMode === 'time' ? `补上 ${res.updated} 篇的时间` : `删掉 ${res.updated} 篇里的重复内容，省下 ${res.saved} 字`
-      }</div><div class="tidy-raw">原密文备份在 ${MD.esc(res.backup)}</div>`;
-    els.tidyApply.hidden = true;
-    tidyCandidates = [];
-    await loadList();
-    if (state.current) await openEntry(state.current, { force: true });
-    showBanner(`整理完成，备份在 ${res.backup}`);
-  } catch (err) {
-    els.tidyResult.textContent = '执行失败：' + err.message;
-  } finally {
-    els.tidyApply.disabled = false;
-  }
-}
-
-/* ------------------------------ 数据流 ------------------------------ */
 
 function applyEntry(entry) {
   els.mood.value = entry.mood || '';
@@ -789,7 +950,6 @@ function applyEntry(entry) {
   state.fileMtime = entry.mtime;
   state.dirty = false;
   updateWordCount();
-  updatePreview();
   setSaveState('idle');
 }
 
@@ -944,11 +1104,6 @@ function toGate(mode, message) {
 async function enterApp(extra) {
   els.gate.hidden = true;
   els.app.hidden = false;
-  state.previewOn = localStorage.getItem('daybook.preview') === '1';
-  els.btnPreview.classList.toggle('is-on', state.previewOn);
-  els.preview.hidden = !state.previewOn;
-  els.editor.hidden = state.previewOn;
-
   await loadList({ silent: true });
   const startAt = state.entries.find((e) => e.date === todayStr()) || state.entries[0];
   await openEntry(startAt ? startAt.date : todayStr());
@@ -960,11 +1115,8 @@ async function enterApp(extra) {
 }
 
 async function boot() {
-  const theme = localStorage.getItem('daybook.theme');
-  if (theme) document.documentElement.dataset.theme = theme;
-
   const paper = localStorage.getItem('daybook.paper');
-  if (paper && paper !== 'none' && paper !== 'xuan') applyPaper(paper);
+  applyPaper(paper && paper !== 'none' ? paper : 'xuan');
 
   const status = await api('/api/status');
   if (!status.initialized) return toGate('setup');
@@ -1006,14 +1158,17 @@ function bind() {
     state.dirty = true;
     setSaveState('dirty');
     updateWordCount();
-    updatePreview();
     scheduleSave();
   };
 
   els.editor.addEventListener('input', onEdit);
   // 空文档时显示占位提示；一旦有字或图就收起来
   els.editor.addEventListener('input', () => {
-    els.editor.classList.toggle('is-empty', !getEditorMarkdown().trim());
+    const blank = !getEditorMarkdown().trim();
+    els.editor.classList.toggle('is-empty', blank);
+    if (!blank) {
+      els.editor.querySelectorAll('.blk.is-placeholder').forEach((b) => b.classList.remove('is-placeholder'));
+    }
   });
   [els.mood, els.weather, els.time].forEach((el) => el.addEventListener('change', onEdit));
   els.time.addEventListener('blur', () => {
@@ -1022,7 +1177,7 @@ function bind() {
   });
   els.tags.addEventListener('change', onEdit);
 
-  // 粘贴图片 → 上传后直接插进正文，就地显示；粘贴纯文本 → 去掉乱七八糟的 HTML
+  // 粘贴：图片存进加密附件并就地显示；纯文本只留文字，别把网页样式带进来
   els.editor.addEventListener('paste', (e) => {
     const cd = e.clipboardData || window.clipboardData;
     if (!cd) return;
@@ -1037,52 +1192,96 @@ function bind() {
       return;
     }
     const text = cd.getData('text/plain');
-    if (text) {
-      e.preventDefault();
-      document.execCommand('insertText', false, text);
-    }
-  });
-
-  // 回车用纯换行，避免浏览器塞一堆 div，保存时才好还原成 Markdown
-  els.editor.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && !e.isComposing) {
-      e.preventDefault();
-      document.execCommand('insertText', false, '\n');
-    }
-  });
-
-  // 编辑区里拖图片右下角直接改宽度，松手即保存
-  els.editor.addEventListener('pointerdown', (e) => {
-    const grip = e.target.closest('.ed-img-grip');
-    if (!grip) return;
-    const wrap = grip.closest('.ed-img');
-    const img = wrap && wrap.querySelector('img');
-    if (!img) return;
+    if (!text) return;
     e.preventDefault();
-    const startX = e.clientX;
-    const startW = img.getBoundingClientRect().width;
-    let width = Math.round(startW);
-    const move = (ev) => {
-      width = Math.max(60, Math.min(1600, Math.round(startW + ev.clientX - startX)));
-      img.style.width = width + 'px';
-    };
-    const up = () => {
-      grip.removeEventListener('pointermove', move);
-      grip.removeEventListener('pointerup', up);
-      grip.removeEventListener('pointercancel', up);
-      wrap.dataset.w = String(width);
-      updateWordCount();
-      els.editor.dispatchEvent(new Event('input'));
-    };
-    try {
-      grip.setPointerCapture(e.pointerId);
-    } catch {
-      /* 忽略 */
+    if (edState.editing) {
+      document.execCommand('insertText', false, text);
+    } else {
+      const blk = ensureBlock();
+      blk.classList.add('is-editing');
+      blk.setAttribute('contenteditable', 'true');
+      edState.editing = blk;
+      blk.textContent = (blk.textContent || '') + text;
+      blk.focus();
+      els.editor.dispatchEvent(new Event('input', { bubbles: true }));
     }
-    grip.addEventListener('pointermove', move);
-    grip.addEventListener('pointerup', up);
-    grip.addEventListener('pointercancel', up);
   });
+
+  els.editor.addEventListener('keydown', (e) => {
+    const blk = edState.editing;
+    if (!blk) return;
+    if (e.isComposing) return;
+
+    // 回车 = 断成下一段；列表里回车自动续上标记
+    if (e.key === 'Enter' && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      e.preventDefault();
+      splitAtCaret();
+      return;
+    }
+
+    // 段首退格：空段落就删掉，回到上一段末尾
+    if (e.key === 'Backspace' && !nodeToMarkdown(blk).replace(/\n/g, '').trim()) {
+      const prev = blk.previousElementSibling;
+      if (!prev) {
+        e.preventDefault();
+        return;
+      }
+      e.preventDefault();
+      edState.editing = null;
+      blk.remove();
+      if (!els.editor.querySelector('.blk')) setEditorMarkdown('');
+      paintBlock(prev);
+      enterEdit(prev, null, true);
+      els.editor.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+  });
+
+  // 点段落：进入编辑（露出这一段的源码）；拖图片右下角：就地改宽度
+  els.editor.addEventListener('pointerdown', (e) => {
+    const grip = e.target.closest('.ed-img-grip, .md-img-grip');
+    if (grip) {
+      const wrap = grip.closest('.ed-img, .md-img');
+      const img = wrap && wrap.querySelector('img');
+      if (!img) return;
+      e.preventDefault();
+      const blk = wrap.closest('.blk');
+      const idx = Array.from(blk.querySelectorAll('.ed-img, .md-img')).indexOf(wrap);
+      const startX = e.clientX;
+      const startW = img.getBoundingClientRect().width;
+      let width = Math.round(startW);
+      const min = wrap.classList.contains('ed-img') ? 60 : 80;
+      const move = (ev) => {
+        width = Math.max(min, Math.min(1600, Math.round(startW + ev.clientX - startX)));
+        img.style.width = width + 'px';
+      };
+      const up = () => {
+        grip.removeEventListener('pointermove', move);
+        grip.removeEventListener('pointerup', up);
+        grip.removeEventListener('pointercancel', up);
+        setImageWidth(blk, idx, width);
+      };
+      try {
+        grip.setPointerCapture(e.pointerId);
+      } catch {
+        /* 忽略 */
+      }
+      grip.addEventListener('pointermove', move);
+      grip.addEventListener('pointerup', up);
+      grip.addEventListener('pointercancel', up);
+      return;
+    }
+
+    const blk = e.target.closest('.blk');
+    if (!blk || blk === edState.editing) return;
+    e.preventDefault();
+    enterEdit(blk, e);
+  });
+
+  // 点到编辑器外面就把这一段收尾排版
+  document.addEventListener('pointerdown', (e) => {
+    if (!els.editor.contains(e.target)) commitEditing();
+  });
+
   els.editor.addEventListener('dragover', (e) => {
     const items = Array.from((e.dataTransfer && e.dataTransfer.items) || []);
     if (items.some((it) => it.type && it.type.startsWith('image/'))) e.preventDefault();
@@ -1106,47 +1305,7 @@ function bind() {
 
   els.btnToday.addEventListener('click', () => openEntry(todayStr()));
 
-  els.btnPreview.addEventListener('click', () => {
-    state.previewOn = !state.previewOn;
-    els.btnPreview.classList.toggle('is-on', state.previewOn);
-    els.preview.hidden = !state.previewOn;
-    els.editor.hidden = state.previewOn;
-    updatePreview();
-    if (!state.previewOn) els.editor.focus();
-    localStorage.setItem('daybook.preview', state.previewOn ? '1' : '0');
-  });
-
-  // 预览里拖动图片右下角改尺寸，松手写回正文
-  els.preview.addEventListener('pointerdown', (e) => {
-    const grip = e.target.closest('.md-img-grip');
-    if (!grip) return;
-    const wrap = grip.closest('.md-img');
-    const img = wrap && wrap.querySelector('img');
-    if (!img) return;
-    e.preventDefault();
-    const idx = Number(wrap.dataset.img);
-    const startX = e.clientX;
-    const startW = img.getBoundingClientRect().width;
-    let width = Math.round(startW);
-    const move = (ev) => {
-      width = Math.max(80, Math.min(1600, Math.round(startW + ev.clientX - startX)));
-      img.style.width = width + 'px';
-    };
-    const up = () => {
-      grip.removeEventListener('pointermove', move);
-      grip.removeEventListener('pointerup', up);
-      grip.removeEventListener('pointercancel', up);
-      setImageWidth(idx, width);
-    };
-    try {
-      grip.setPointerCapture(e.pointerId);
-    } catch {
-      /* 忽略 */
-    }
-    grip.addEventListener('pointermove', move);
-    grip.addEventListener('pointerup', up);
-    grip.addEventListener('pointercancel', up);
-  });
+  els.btnExpandAll.addEventListener('click', () => expandAll(!allExpanded()));
 
   // 纸色
   renderSwatches();
@@ -1159,7 +1318,7 @@ function bind() {
   els.paperSwatches.addEventListener('click', (e) => {
     const btn = e.target.closest('[data-paper]');
     if (!btn) return;
-    applyPaper(btn.dataset.paper === 'none' ? null : btn.dataset.paper);
+    applyPaper(btn.dataset.paper);
     renderSwatches();
   });
 
@@ -1184,19 +1343,6 @@ function bind() {
       els.typesetPop.hidden = true;
     }
   });
-
-  // 整理过往日记
-  els.btnTidy.addEventListener('click', () => {
-    els.tidyModal.hidden = false;
-    setTidyMode('time');
-  });
-  els.tidyClose.addEventListener('click', () => {
-    els.tidyModal.hidden = true;
-  });
-  els.tabTime.addEventListener('click', () => setTidyMode('time'));
-  els.tabDup.addEventListener('click', () => setTidyMode('dup'));
-  els.tidyScan.addEventListener('click', scanTidy);
-  els.tidyApply.addEventListener('click', applyTidy);
 
   // 导入
   const closeImport = () => {
@@ -1239,13 +1385,6 @@ function bind() {
       els.importRun.disabled = false;
       els.importRun.textContent = '开始导入';
     }
-  });
-
-  els.btnTheme.addEventListener('click', () => {
-    applyPaper(null); // 深浅主题和纸色会互相打架，切主题时先退回默认纸
-    const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
-    document.documentElement.dataset.theme = next;
-    localStorage.setItem('daybook.theme', next);
   });
 
   els.btnLock.addEventListener('click', async () => {
