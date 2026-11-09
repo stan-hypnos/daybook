@@ -52,6 +52,46 @@
     return out;
   }
 
+  const LIST_LINE_RE = /^\s*([-*+]|\d+[.)])\s+/;
+
+  /** 把带缩进的列表行建成嵌套的 ul/ol：缩进比上一项深，就挂到上一项里头 */
+  function buildList(items, ctx) {
+    return renderNodes(buildNodes(items, 0, items[0].indent).nodes, ctx);
+  }
+
+  function buildNodes(items, start, minIndent) {
+    const nodes = [];
+    let i = start;
+    while (i < items.length) {
+      if (items[i].indent < minIndent) break;
+      const node = Object.assign({}, items[i], { children: [] });
+      i++;
+      // 后面比这一项缩进更深的，全是它的子级（2 空格、4 空格、Tab 混用都认）
+      if (i < items.length && items[i].indent > node.indent) {
+        const sub = buildNodes(items, i, node.indent + 1);
+        node.children = sub.nodes;
+        i = sub.i;
+      }
+      nodes.push(node);
+    }
+    return { nodes, i };
+  }
+
+  function renderNodes(nodes, ctx) {
+    if (!nodes.length) return '';
+    const ordered = nodes[0].ordered;
+    const tag = ordered ? 'ol' : 'ul';
+    const startAttr = ordered && nodes[0].num > 1 ? ' start="' + nodes[0].num + '"' : '';
+    const lis = nodes.map(
+      (n) =>
+        '<li>' +
+        inline(n.text, ctx) +
+        (n.children.length ? renderNodes(n.children, ctx) : '') +
+        '</li>'
+    );
+    return '<' + tag + startAttr + '>' + lis.join('') + '</' + tag + '>';
+  }
+
   function render(src) {
     const lines = esc(String(src || '').replace(/\r\n?/g, '\n')).split('\n');
     const html = [];
@@ -107,27 +147,32 @@
         continue;
       }
 
-      // 无序列表
-      if (/^\s*[-*+]\s+/.test(line)) {
-        const buf = [];
-        while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
-          buf.push('<li>' + inline(lines[i].replace(/^\s*[-*+]\s+/, ''), ctx) + '</li>');
-          i++;
+      // 列表（支持缩进层级：缩进比上一项深就是上一项的子级；
+      // 项与项之间隔了空行也还是同一棵，不会断成两个列表）
+      if (LIST_LINE_RE.test(line)) {
+        const items = [];
+        while (i < lines.length) {
+          const raw = lines[i];
+          if (LIST_LINE_RE.test(raw)) {
+            const indent = raw.match(/^\s*/)[0].replace(/\t/g, '    ').length;
+            const ordered = /^\s*\d+[.)]\s+/.test(raw);
+            const num = ordered ? parseInt(raw.match(/^\s*(\d+)/)[1], 10) : 0;
+            const text = raw.replace(/^\s*([-*+]|\d+[.)])\s+/, '');
+            items.push({ indent, ordered, num, text });
+            i++;
+            continue;
+          }
+          if (/^\s*$/.test(raw)) {
+            let j = i;
+            while (j < lines.length && /^\s*$/.test(lines[j])) j++;
+            if (j < lines.length && LIST_LINE_RE.test(lines[j])) {
+              i = j;
+              continue;
+            }
+          }
+          break;
         }
-        html.push('<ul>' + buf.join('') + '</ul>');
-        continue;
-      }
-
-      // 有序列表（从行首那个数字开始编号，跟 CommonMark 一致）
-      if (/^\s*\d+[.)]\s+/.test(line)) {
-        const startNum = parseInt(line.match(/^\s*(\d+)/)[1], 10);
-        const buf = [];
-        while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i])) {
-          buf.push('<li>' + inline(lines[i].replace(/^\s*\d+[.)]\s+/, ''), ctx) + '</li>');
-          i++;
-        }
-        const startAttr = startNum && startNum !== 1 ? ` start="${startNum}"` : '';
-        html.push('<ol' + startAttr + '>' + buf.join('') + '</ol>');
+        html.push(buildList(items, ctx));
         continue;
       }
 

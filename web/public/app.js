@@ -490,15 +490,35 @@ function nodeToMarkdown(root) {
   return walk(root).replace(/\u200b/g, '');
 }
 
-/** 按空行切段，代码围栏里的空行不切 */
+/** 按空行切段，代码围栏里的空行不切；列表项之间的空行也不切（免得父子层级被拆散） */
+const LIST_LINE_RE = /^\s*([-*+]|\d+[.)])\s+/;
 function splitBlocks(src) {
   const lines = String(src || '').replace(/\r\n?/g, '\n').split('\n');
   const out = [];
   let cur = [];
   let fence = false;
-  for (const line of lines) {
+  for (let k = 0; k < lines.length; k++) {
+    const line = lines[k];
     if (/^```/.test(line.trim())) fence = !fence;
     if (!fence && /^\s*$/.test(line)) {
+      // 空行夹在两段列表中间：留着它当同一块，层级才不会断
+      let next = null;
+      for (let j = k + 1; j < lines.length; j++) {
+        if (!/^\s*$/.test(lines[j])) {
+          next = lines[j];
+          break;
+        }
+      }
+      const prevLine = cur.length ? cur[cur.length - 1] : null;
+      if (
+        prevLine !== null &&
+        LIST_LINE_RE.test(prevLine) &&
+        next !== null &&
+        LIST_LINE_RE.test(next)
+      ) {
+        if (cur.length > 1) cur.push('');
+        continue;
+      }
       if (cur.length) {
         out.push(cur.join('\n'));
         cur = [];
