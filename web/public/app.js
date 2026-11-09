@@ -526,6 +526,17 @@ function blockNode(src) {
   return blk;
 }
 
+/** 相邻的列表块之间收窄间距，让散成几块的有序列表看起来是连着的一棵 */
+function tightenLists() {
+  let prevList = false;
+  els.editor.querySelectorAll('.blk').forEach((blk) => {
+    const first = blk.firstElementChild;
+    const isList = !!first && (first.tagName === 'UL' || first.tagName === 'OL');
+    blk.classList.toggle('is-list-tight', isList && prevList);
+    prevList = isList;
+  });
+}
+
 /** 源码 → 编辑用节点（图片就显示成图） */
 function sourceNodes(src) {
   const frag = document.createDocumentFragment();
@@ -681,6 +692,7 @@ function commitEditing() {
   const src = nodeToMarkdown(blk).replace(/\n+$/, '');
   blk.dataset.src = src;
   paintBlock(blk);
+  tightenLists();
 }
 
 function getEditorMarkdown() {
@@ -704,6 +716,7 @@ function setEditorMarkdown(body) {
     only.classList.toggle('is-placeholder', blank);
     if (blank) only.dataset.placeholder = PLACEHOLDER;
   }
+  tightenLists();
 }
 
 /** 光标处回车：把后半截切出去，另起一段 */
@@ -737,6 +750,7 @@ function splitAtCaret() {
   edState.editing = null;
   paintBlock(blk);
   enterEdit(nb, null, false);
+  tightenLists();
   els.editor.dispatchEvent(new Event('input', { bubbles: true }));
 }
 

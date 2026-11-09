@@ -118,14 +118,16 @@
         continue;
       }
 
-      // 有序列表
+      // 有序列表（从行首那个数字开始编号，跟 CommonMark 一致）
       if (/^\s*\d+[.)]\s+/.test(line)) {
+        const startNum = parseInt(line.match(/^\s*(\d+)/)[1], 10);
         const buf = [];
         while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i])) {
           buf.push('<li>' + inline(lines[i].replace(/^\s*\d+[.)]\s+/, ''), ctx) + '</li>');
           i++;
         }
-        html.push('<ol>' + buf.join('') + '</ol>');
+        const startAttr = startNum && startNum !== 1 ? ` start="${startNum}"` : '';
+        html.push('<ol' + startAttr + '>' + buf.join('') + '</ol>');
         continue;
       }
 

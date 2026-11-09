@@ -830,6 +830,8 @@ mark { background: var(--accent-soft); color: var(--accent); border-radius: 3px;
 #editor .blk ul,
 #editor .blk ol { margin: 0; padding-left: 1.3em; }
 #editor .blk li { margin: 2px 0; }
+/* 相邻的列表块紧挨着，看起来是一整棵列表而不是几段 */
+#editor .blk.is-list-tight { margin-top: -14px; }
 #editor .blk blockquote {
   margin: 0;
   padding-left: 12px;
