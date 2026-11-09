@@ -729,8 +729,10 @@ function splitAtCaret() {
   blk.setAttribute('contenteditable', 'true');
   blk.classList.add('is-editing');
 
+  // 回车后新段如果本身就带着列表标记（列表块里的下一行），就别再加一个前缀
   const prefix = listPrefix(headSrc);
-  const nb = blockNode(prefix + tail);
+  const tailHasMark = /^[\s]*([-*+]|\d+[.)])\s+/.test(tail);
+  const nb = blockNode(tailHasMark ? tail.replace(/^\s+/, '') : prefix + tail);
   blk.parentNode.insertBefore(nb, blk.nextSibling);
   edState.editing = null;
   paintBlock(blk);
@@ -1278,8 +1280,15 @@ function bind() {
   });
 
   // 点到编辑器外面就把这一段收尾排版
+  // 注意：判断“点在哪”必须看事件路径，不能用 contains(e.target)。
+  // 进入编辑会把被点中的那个节点换掉，此时 e.target 已脱离文档树，
+  // contains 会误判成“点在编辑区外”，刚进的编辑态会被立刻收掉。
   document.addEventListener('pointerdown', (e) => {
-    if (!els.editor.contains(e.target)) commitEditing();
+    const path = typeof e.composedPath === 'function' ? e.composedPath() : [];
+    const inside = path.length
+      ? path.includes(els.editor)
+      : els.editor.contains(e.target);
+    if (!inside) commitEditing();
   });
 
   els.editor.addEventListener('dragover', (e) => {
