@@ -332,12 +332,12 @@ function countWords(text) {
 }
 
 function updateWordCount() {
-  els.wordCount.textContent = `${countWords(els.editor.value)} 字`;
+  els.wordCount.textContent = `${countWords(getEditorMarkdown())} 字`;
 }
 
 function updatePreview() {
   if (!state.previewOn) return;
-  const src = els.editor.value.trim();
+  const src = getEditorMarkdown().trim();
   els.preview.innerHTML = src ? MD.render(src) : `<div class="preview-empty">预览区。左边写下内容，这里会实时排好版。</div>`;
 }
 
@@ -414,28 +414,124 @@ async function shrinkImage(file) {
   return canvas.toDataURL(keepPng ? 'image/png' : 'image/jpeg', 0.9);
 }
 
-function insertAtCursor(text) {
+/* ---- 编辑器：Markdown 文本 + 内联图片（所见即所得） ---- */
+
+const IMG_MD_RE = /!\[([^\]]*)\]\(([^)\s]+)\)(?:\{width=(\d+)\})?/g;
+
+function imgMarkdown(node) {
+  const w = Number(node.dataset.w) || 0;
+  return `![${node.dataset.alt || ''}](${node.dataset.src})${w ? `{width=${w}}` : ''}`;
+}
+
+function makeImgNode(alt, src, width) {
+  const wrap = document.createElement('span');
+  wrap.className = 'ed-img';
+  wrap.contentEditable = 'false';
+  wrap.dataset.src = src;
+  wrap.dataset.alt = alt || '';
+  wrap.dataset.w = String(width || 0);
+  const img = document.createElement('img');
+  img.src = src;
+  img.alt = alt || '';
+  img.draggable = false;
+  if (width) img.style.width = width + 'px';
+  const grip = document.createElement('span');
+  grip.className = 'ed-img-grip';
+  grip.title = '拖动调整宽度';
+  wrap.append(img, grip);
+  return wrap;
+}
+
+/** 编辑器内容 → Markdown 源码 */
+function getEditorMarkdown() {
+  const walk = (node) => {
+    let out = '';
+    node.childNodes.forEach((c) => {
+      if (c.nodeType === 3) {
+        out += c.nodeValue;
+        return;
+      }
+      if (c.nodeName === 'BR') {
+        out += '\n';
+        return;
+      }
+      if (c.nodeType !== 1) return;
+      if (c.classList && c.classList.contains('ed-img')) {
+        out += imgMarkdown(c);
+        return;
+      }
+      const block = c.nodeName === 'DIV' || c.nodeName === 'P';
+      if (block && out && !out.endsWith('\n')) out += '\n';
+      out += walk(c);
+      if (block && !out.endsWith('\n')) out += '\n';
+    });
+    return out;
+  };
+  return walk(els.editor).replace(/\u200b/g, '');
+}
+
+/** Markdown 源码 → 编辑器内容（图片语法变成真正的图片） */
+function setEditorMarkdown(body) {
   const ed = els.editor;
-  const s = ed.selectionStart ?? ed.value.length;
-  const e = ed.selectionEnd ?? ed.value.length;
-  const needNL = s > 0 && ed.value[s - 1] !== '\n';
-  const chunk = (needNL ? '\n' : '') + text + '\n';
-  ed.value = ed.value.slice(0, s) + chunk + ed.value.slice(e);
-  const caret = s + chunk.length;
-  ed.selectionStart = ed.selectionEnd = caret;
-  ed.dispatchEvent(new Event('input'));
+  ed.textContent = '';
+  const src = String(body || '');
+  let last = 0;
+  let m;
+  IMG_MD_RE.lastIndex = 0;
+  while ((m = IMG_MD_RE.exec(src))) {
+    if (m.index > last) ed.appendChild(document.createTextNode(src.slice(last, m.index)));
+    ed.appendChild(makeImgNode(m[1], m[2], Number(m[3]) || 0));
+    last = m.index + m[0].length;
+  }
+  if (last < src.length) ed.appendChild(document.createTextNode(src.slice(last)));
+  ed.classList.toggle('is-empty', !src.trim());
+}
+
+/** 在光标处插入一个图片块，并把光标放到下一行 */
+function insertNodeAtCaret(node) {
+  const ed = els.editor;
   ed.focus();
+  const sel = window.getSelection();
+  const inside = sel.rangeCount && ed.contains(sel.anchorNode);
+
+  if (!inside) {
+    if (ed.textContent || ed.querySelector('.ed-img')) ed.appendChild(document.createTextNode('\n'));
+    ed.appendChild(node);
+    ed.appendChild(document.createTextNode('\n'));
+    return;
+  }
+
+  const range = sel.getRangeAt(0);
+  range.deleteContents();
+  range.insertNode(node);
+  const after = document.createTextNode('\n');
+  node.parentNode.insertBefore(after, node.nextSibling);
+
+  const nr = document.createRange();
+  nr.setStartAfter(after);
+  nr.collapse(true);
+  sel.removeAllRanges();
+  sel.addRange(nr);
+  ed.dispatchEvent(new Event('input'));
 }
 
 async function uploadImages(files) {
   const list = Array.from(files).filter((f) => f && f.type && f.type.startsWith('image/'));
   if (!list.length) return;
+  const ed = els.editor;
+  const hadFocus = document.activeElement === ed;
   for (const file of list) {
     try {
       setSaveState('saving');
       const dataUrl = await shrinkImage(file);
       const res = await api('/api/asset', { method: 'POST', body: JSON.stringify({ data: dataUrl }) });
-      insertAtCursor(`![图片](${res.url})`);
+      if (hadFocus) {
+        insertNodeAtCaret(makeImgNode('图片', res.url, 0));
+      } else {
+        ed.appendChild(makeImgNode('图片', res.url, 0));
+        ed.appendChild(document.createTextNode('\n'));
+        ed.dispatchEvent(new Event('input'));
+      }
       setSaveState('idle');
     } catch (err) {
       setSaveState('error');
@@ -445,21 +541,14 @@ async function uploadImages(files) {
   }
 }
 
-/** 把预览里第 idx 张图的宽度写回 Markdown（{width=N}） */
+/** 改第 idx 张图的宽度（预览区和编辑区共用这个序号） */
 function setImageWidth(idx, width) {
-  let i = 0;
-  const next = els.editor.value.replace(
-    /!\[([^\]]*)\]\(([^)\s]+)\)(?:\{width=\d+\})?/g,
-    (m) => {
-      const hit = i++ === idx;
-      if (!hit) return m;
-      return m.replace(/\{width=\d+\}$/, '') + `{width=${width}}`;
-    }
-  );
-  if (next === els.editor.value) return;
-  const caret = els.editor.selectionStart;
-  els.editor.value = next;
-  els.editor.selectionStart = els.editor.selectionEnd = caret;
+  const nodes = els.editor.querySelectorAll('.ed-img');
+  const node = nodes[idx];
+  if (!node) return;
+  node.dataset.w = String(width);
+  const img = node.querySelector('img');
+  if (img) img.style.width = width + 'px';
   els.editor.dispatchEvent(new Event('input'));
 }
 
@@ -533,27 +622,66 @@ function currentTypesetOptions() {
 
 function updateTypesetHint() {
   const ed = els.editor;
-  const hasSel = ed.selectionEnd > ed.selectionStart;
-  const n = ed.selectionEnd - ed.selectionStart;
+  const sel = window.getSelection();
+  const hasSel = sel.rangeCount > 0 && !sel.isCollapsed && ed.contains(sel.anchorNode);
+  const n = hasSel ? String(sel).length : 0;
   els.tsHint.textContent = hasSel ? `作用范围：选中的 ${n} 个字` : '作用范围：全文';
 }
 
 function runTypeset() {
   const ed = els.editor;
-  const hasSel = ed.selectionEnd > ed.selectionStart;
-  const start = ed.selectionStart;
-  const end = ed.selectionEnd;
-  const src = hasSel ? ed.value.slice(start, end) : ed.value;
-  const out = window.Tidy.tidyText(src, currentTypesetOptions());
+  const sel = window.getSelection();
+  const hasSel = sel.rangeCount > 0 && !sel.isCollapsed && ed.contains(sel.anchorNode);
+  const opts = currentTypesetOptions();
+
+  // 选中一段就只改那段；选中里带着图片则退回全文，免得图片被文本替换掉
+  if (hasSel) {
+    const range = sel.getRangeAt(0);
+    if (!range.cloneContents().querySelector('.ed-img')) {
+      const raw = range.toString();
+      const out = window.Tidy.tidyText(raw, opts).replace(/\n$/, '');
+      if (out === raw) {
+        showBanner('选中的这段已经很整齐了。');
+        return;
+      }
+      range.deleteContents();
+      const node = document.createTextNode(out);
+      range.insertNode(node);
+      const nr = document.createRange();
+      nr.setStartAfter(node);
+      nr.collapse(true);
+      sel.removeAllRanges();
+      sel.addRange(nr);
+      ed.dispatchEvent(new Event('input'));
+      els.typesetPop.hidden = true;
+      showBanner('选中的文字已整理。');
+      return;
+    }
+  }
+
+  const src = getEditorMarkdown();
+  const out = window.Tidy.tidyText(src, opts);
   if (out === src) {
     showBanner('已经很整齐了，这一版没有需要动的地方。');
     return;
   }
-  ed.value = hasSel ? ed.value.slice(0, start) + out + ed.value.slice(end) : out;
-  ed.setSelectionRange(hasSel ? start : 0, hasSel ? start + out.length : out.length);
+  const caret = sel.rangeCount && ed.contains(sel.anchorNode) ? sel.getRangeAt(0).startOffset : 0;
+  setEditorMarkdown(out.replace(/\n$/, ''));
+  try {
+    const r = document.createRange();
+    const first = ed.firstChild;
+    if (first && first.nodeType === 3) {
+      r.setStart(first, Math.min(caret, first.nodeValue.length));
+      r.collapse(true);
+      sel.removeAllRanges();
+      sel.addRange(r);
+    }
+  } catch {
+    /* 光标放不回去就算了 */
+  }
   ed.dispatchEvent(new Event('input'));
   els.typesetPop.hidden = true;
-  showBanner(hasSel ? '选中的文字已整理。' : '全文已整理：空格、标点、空行都顺过了。');
+  showBanner('全文已整理：空格、标点、空行都顺过了。');
   ed.focus();
 }
 
@@ -657,7 +785,7 @@ function applyEntry(entry) {
   els.weather.value = entry.weather || '';
   els.time.value = entry.time || '';
   els.tags.value = (entry.tags || []).join(', ');
-  els.editor.value = entry.body || '';
+  setEditorMarkdown(entry.body || '');
   state.fileMtime = entry.mtime;
   state.dirty = false;
   updateWordCount();
@@ -717,7 +845,7 @@ async function saveNow() {
     weather: els.weather.value,
     time: timeVal,
     tags: parseTags(els.tags.value),
-    body: els.editor.value,
+    body: getEditorMarkdown(),
     baseMtime: state.fileMtime || 0,
   };
   const hasContent = payload.body.trim() || payload.mood || payload.weather || payload.time || payload.tags.length;
@@ -883,6 +1011,10 @@ function bind() {
   };
 
   els.editor.addEventListener('input', onEdit);
+  // 空文档时显示占位提示；一旦有字或图就收起来
+  els.editor.addEventListener('input', () => {
+    els.editor.classList.toggle('is-empty', !getEditorMarkdown().trim());
+  });
   [els.mood, els.weather, els.time].forEach((el) => el.addEventListener('change', onEdit));
   els.time.addEventListener('blur', () => {
     const v = normalizeTime(els.time.value);
@@ -890,16 +1022,66 @@ function bind() {
   });
   els.tags.addEventListener('change', onEdit);
 
-  // 粘贴 / 拖入图片：存进加密附件目录，正文里插一条 Markdown
+  // 粘贴图片 → 上传后直接插进正文，就地显示；粘贴纯文本 → 去掉乱七八糟的 HTML
   els.editor.addEventListener('paste', (e) => {
-    const items = Array.from((e.clipboardData && e.clipboardData.items) || []);
+    const cd = e.clipboardData || window.clipboardData;
+    if (!cd) return;
+    const items = Array.from(cd.items || []);
     const files = items
       .filter((it) => it.kind === 'file' && it.type && it.type.startsWith('image/'))
       .map((it) => it.getAsFile())
       .filter(Boolean);
-    if (!files.length) return;
+    if (files.length) {
+      e.preventDefault();
+      uploadImages(files);
+      return;
+    }
+    const text = cd.getData('text/plain');
+    if (text) {
+      e.preventDefault();
+      document.execCommand('insertText', false, text);
+    }
+  });
+
+  // 回车用纯换行，避免浏览器塞一堆 div，保存时才好还原成 Markdown
+  els.editor.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && !e.isComposing) {
+      e.preventDefault();
+      document.execCommand('insertText', false, '\n');
+    }
+  });
+
+  // 编辑区里拖图片右下角直接改宽度，松手即保存
+  els.editor.addEventListener('pointerdown', (e) => {
+    const grip = e.target.closest('.ed-img-grip');
+    if (!grip) return;
+    const wrap = grip.closest('.ed-img');
+    const img = wrap && wrap.querySelector('img');
+    if (!img) return;
     e.preventDefault();
-    uploadImages(files);
+    const startX = e.clientX;
+    const startW = img.getBoundingClientRect().width;
+    let width = Math.round(startW);
+    const move = (ev) => {
+      width = Math.max(60, Math.min(1600, Math.round(startW + ev.clientX - startX)));
+      img.style.width = width + 'px';
+    };
+    const up = () => {
+      grip.removeEventListener('pointermove', move);
+      grip.removeEventListener('pointerup', up);
+      grip.removeEventListener('pointercancel', up);
+      wrap.dataset.w = String(width);
+      updateWordCount();
+      els.editor.dispatchEvent(new Event('input'));
+    };
+    try {
+      grip.setPointerCapture(e.pointerId);
+    } catch {
+      /* 忽略 */
+    }
+    grip.addEventListener('pointermove', move);
+    grip.addEventListener('pointerup', up);
+    grip.addEventListener('pointercancel', up);
   });
   els.editor.addEventListener('dragover', (e) => {
     const items = Array.from((e.dataTransfer && e.dataTransfer.items) || []);

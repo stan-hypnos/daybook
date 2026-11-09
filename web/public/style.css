@@ -464,7 +464,6 @@ body {
   min-height: 0;
   border: none;
   outline: none;
-  resize: none;
   background: transparent;
   color: var(--ink);
   font-family: var(--serif);
@@ -473,9 +472,53 @@ body {
   letter-spacing: 0.3px;
   padding: 14px 32px 40px;
   caret-color: var(--accent);
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
-#editor::placeholder { color: var(--ink-faint); }
+/* 空文档时把占位提示画出来（contenteditable 没有 placeholder 属性） */
+#editor:empty::before,
+#editor.is-empty::before {
+  content: attr(data-placeholder);
+  color: var(--ink-faint);
+  white-space: pre-wrap;
+  pointer-events: none;
+}
+
+/* 编辑区里就地显示的图片：粘贴完立刻可见，拖右下角改宽度 */
+.ed-img {
+  display: inline-block;
+  position: relative;
+  max-width: 100%;
+  line-height: 0;
+  vertical-align: bottom;
+  margin: 2px 0;
+  border-radius: 6px;
+}
+.ed-img img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 6px;
+  display: block;
+}
+.ed-img .ed-img-grip {
+  position: absolute;
+  right: -5px;
+  bottom: -5px;
+  width: 13px;
+  height: 13px;
+  border-radius: 3px;
+  background: var(--accent);
+  border: 1px solid var(--bg);
+  opacity: 0;
+  cursor: nwse-resize;
+  transition: opacity 0.15s ease;
+  touch-action: none;
+}
+.ed-img:hover .ed-img-grip { opacity: 0.9; }
+.ed-img.is-selected { outline: 2px solid var(--accent); outline-offset: 1px; }
 
 .preview {
   flex: 1;
