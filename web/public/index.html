@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>日课 · 加密日记</title>
+<link rel="icon" href="/favicon.ico" />
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+
+<!-- 未解锁：设置密码 / 输入密码 -->
+<div class="gate" id="gate">
+  <div class="gate-card">
+    <div class="gate-logo">日课</div>
+    <div class="gate-sub" id="gateSub">正在检查…</div>
+
+    <form id="setupForm" class="gate-form" hidden>
+      <label>设置密码<input type="password" id="setupPass" placeholder="至少 6 位" autocomplete="new-password" required /></label>
+      <label>再输一次<input type="password" id="setupPass2" placeholder="确认密码" autocomplete="new-password" required /></label>
+      <div class="gate-warn">密码就是钥匙，没有找回渠道。忘了密码，这些日记就打不开了——建议现在顺手记进密码管理器。</div>
+      <button type="submit" class="primary">创建并加密</button>
+      <div class="gate-err" id="setupErr"></div>
+    </form>
+
+    <form id="unlockForm" class="gate-form" hidden>
+      <label>密码<input type="password" id="unlockPass" placeholder="输入密码解锁" autocomplete="current-password" required /></label>
+      <button type="submit" class="primary">解锁</button>
+      <div class="gate-err" id="unlockErr"></div>
+    </form>
+  </div>
+</div>
+
+<!-- 主界面 -->
+<div class="app" id="app" hidden>
+  <aside class="sidebar">
+    <header class="brand">
+      <div class="logo">日课</div>
+      <div class="brand-sub">加密日记 · 文件即数据</div>
+    </header>
+
+    <div class="search-wrap">
+      <input id="search" type="search" placeholder="搜索标题、正文或标签" autocomplete="off" />
+    </div>
+
+    <div class="stats" id="stats"></div>
+
+    <div class="entry-list" id="entryList"></div>
+
+    <footer class="sidebar-foot">
+      <button id="btnImport" class="ghost">导入</button>
+      <button id="btnTheme" class="ghost">主题</button>
+      <button id="btnExport" class="ghost">导出明文</button>
+      <button id="btnLock" class="ghost">锁定</button>
+    </footer>
+  </aside>
+
+  <main class="main">
+    <div class="banner" id="banner" hidden>
+      <span id="bannerText"></span>
+      <button id="bannerAction" class="link" hidden></button>
+    </div>
+
+    <header class="entry-head">
+      <div class="head-left">
+        <h1 id="entryTitle">载入中…</h1>
+        <div class="sub" id="entrySub"></div>
+      </div>
+      <div class="head-right">
+        <button id="btnToday" class="btn">今天</button>
+        <button id="btnPreview" class="btn">预览</button>
+      </div>
+    </header>
+
+    <div class="meta-row">
+      <label class="meta-field">
+        <span>心情</span>
+        <select id="mood">
+          <option value="">—</option>
+          <option>平静</option>
+          <option>开心</option>
+          <option>充实</option>
+          <option>疲惫</option>
+          <option>焦虑</option>
+          <option>低落</option>
+          <option>烦躁</option>
+          <option>期待</option>
+        </select>
+      </label>
+      <label class="meta-field">
+        <span>天气</span>
+        <select id="weather">
+          <option value="">—</option>
+          <option>晴</option>
+          <option>多云</option>
+          <option>阴</option>
+          <option>雨</option>
+          <option>雪</option>
+          <option>雾</option>
+          <option>风</option>
+        </select>
+      </label>
+      <label class="meta-field grow">
+        <span>标签</span>
+        <input id="tags" placeholder="工作, 生活, 读书" autocomplete="off" />
+      </label>
+    </div>
+
+    <div class="editor-wrap">
+      <textarea id="editor" spellcheck="true" placeholder="今天发生了什么？&#10;&#10;支持 Markdown：# 标题、**加粗**、- 列表、&gt; 引用、`代码`"></textarea>
+      <div id="previewPane" class="preview" hidden></div>
+    </div>
+
+    <footer class="statusbar">
+      <div class="status-left">
+        <span id="wordCount">0 字</span>
+        <span class="dot">·</span>
+        <span id="saveState" class="save-state">已保存</span>
+      </div>
+      <div class="status-right">
+        <button id="btnPassword" class="ghost">改密码</button>
+        <button id="btnDelete" class="ghost danger">移到垃圾桶</button>
+      </div>
+    </footer>
+  </main>
+</div>
+
+<!-- 改密码 -->
+<div class="modal" id="pwModal" hidden>
+  <div class="modal-card">
+    <h3>修改密码</h3>
+    <p class="modal-note">只重新加密钥匙，日记文件不用重写，瞬间完成。</p>
+    <label>当前密码<input type="password" id="pwOld" autocomplete="current-password" /></label>
+    <label>新密码<input type="password" id="pwNew" autocomplete="new-password" /></label>
+    <div class="modal-err" id="pwErr"></div>
+    <div class="modal-actions">
+      <button id="pwCancel" class="btn">取消</button>
+      <button id="pwSave" class="primary">保存</button>
+    </div>
+  </div>
+</div>
+
+<!-- 导入 -->
+<div class="modal" id="importModal" hidden>
+  <div class="modal-card">
+    <h3>从文件夹导入</h3>
+    <p class="modal-note">读这个文件夹下的 Markdown（含子目录），把「某年某月 / 某月某日」分节的流水账拆成一天一篇，加密后写进日记本。原始文件不会被改动。</p>
+    <label>文件夹路径<input id="importDir" placeholder="/Users/你/Documents/Obsidian库" autocomplete="off" /></label>
+    <label class="check"><input type="checkbox" id="importMerge" /> 已存在的日期改成拼接（默认跳过，不覆盖）</label>
+    <div class="modal-err" id="importErr"></div>
+    <div class="modal-hint" id="importHint"></div>
+    <div class="modal-actions">
+      <button id="importCancel" class="btn">取消</button>
+      <button id="importRun" class="primary">开始导入</button>
+    </div>
+  </div>
+</div>
+
+<script src="markdown.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

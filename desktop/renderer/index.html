@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:;" />
+<title>Daybook 日记</title>
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <header class="brand">
+      <div class="logo">日课</div>
+      <div class="brand-sub">Markdown 文件 · 本地优先</div>
+    </header>
+
+    <div class="search-wrap">
+      <input id="search" type="search" placeholder="搜索标题、正文或标签" autocomplete="off" />
+    </div>
+
+    <div class="stats" id="stats"></div>
+
+    <div class="entry-list" id="entryList"></div>
+
+    <footer class="sidebar-foot">
+      <button id="btnVault" class="ghost" title="在 Finder 中打开日记文件夹">文件夹</button>
+      <button id="btnTheme" class="ghost" title="切换浅色 / 深色">主题</button>
+    </footer>
+  </aside>
+
+  <main class="main">
+    <div class="banner" id="banner" hidden>
+      <span id="bannerText"></span>
+      <button id="bannerAction" class="link" hidden></button>
+    </div>
+
+    <header class="entry-head">
+      <div class="head-left">
+        <h1 id="entryTitle">载入中…</h1>
+        <div class="sub" id="entrySub"></div>
+      </div>
+      <div class="head-right">
+        <button id="btnToday" class="btn">今天</button>
+        <button id="btnPreview" class="btn">预览</button>
+      </div>
+    </header>
+
+    <div class="meta-row">
+      <label class="meta-field">
+        <span>心情</span>
+        <select id="mood">
+          <option value="">—</option>
+          <option>平静</option>
+          <option>开心</option>
+          <option>充实</option>
+          <option>疲惫</option>
+          <option>焦虑</option>
+          <option>低落</option>
+          <option>烦躁</option>
+          <option>期待</option>
+        </select>
+      </label>
+      <label class="meta-field">
+        <span>天气</span>
+        <select id="weather">
+          <option value="">—</option>
+          <option>晴</option>
+          <option>多云</option>
+          <option>阴</option>
+          <option>雨</option>
+          <option>雪</option>
+          <option>雾</option>
+          <option>风</option>
+        </select>
+      </label>
+      <label class="meta-field grow">
+        <span>标签</span>
+        <input id="tags" placeholder="工作, 生活, 读书" autocomplete="off" />
+      </label>
+    </div>
+
+    <div class="editor-wrap" id="editorWrap">
+      <textarea id="editor" spellcheck="true" placeholder="今天发生了什么？&#10;&#10;支持 Markdown：# 标题、**加粗**、- 列表、&gt; 引用、`代码`"></textarea>
+      <div id="previewPane" class="preview" hidden></div>
+    </div>
+
+    <footer class="statusbar">
+      <div class="status-left">
+        <span id="wordCount">0 字</span>
+        <span class="dot">·</span>
+        <span id="saveState" class="save-state">已保存</span>
+      </div>
+      <div class="status-right">
+        <button id="btnDelete" class="ghost danger">移到废纸篓</button>
+      </div>
+    </footer>
+  </main>
+</div>
+<script src="markdown.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
