@@ -16,9 +16,9 @@ Mac 和 Windows 跑的是同一套代码：双击一个脚本就能用，改界�
 1. 装 [Node.js](https://nodejs.org)（选 LTS 版本，装一次就够了）
 2. **双击桌面的 `Daybook.command`**（或 `~/Documents/Daybook/start.command`）
 3. 浏览器会自动打开 `http://127.0.0.1:7788`，第一次让你设密码（至少 6 位）
-4. 开始写。关掉那个终端窗口 = 服务停止，日记已经随时存好了
+4. 开始写。服务在后台跑，那个终端窗口会自己关掉，不用管它；想停服务双击 `stop.command`
 
-再双击一次不会开第二个实例：脚本发现服务已经在跑，直接帮你打开页面就结束。
+再双击一次不会开第二个实例：脚本发现服务已经在跑，直接帮你打开页面就结束，窗口一样会自己关掉。
 
 > 密码就是钥匙，**没有找回渠道**。忘了密码，密文就解不开。设密码的时候顺手记进密码管理器。
 
@@ -29,6 +29,7 @@ Mac 和 Windows 跑的是同一套代码：双击一个脚本就能用，改界�
 | 应用本体（改这里） | `~/Documents/Daybook/` |
 | 一键启动（桌面） | `~/Desktop/Daybook.command` |
 | 一键启动（应用目录） | `~/Documents/Daybook/start.command` |
+| 一键停止 | `~/Documents/Daybook/stop.command` |
 | 局域网启动 | `~/Documents/Daybook/start-lan.command` |
 | 你的日记 | `~/Documents/DiaryVault/` |
 | 图片附件（加密） | `~/Documents/DiaryVault/.daybook/assets/` |
@@ -166,7 +167,7 @@ DAYBOOK_PASSWORD=你的密码 node tools/tidy-once.js apply dup   # 真的删掉
 | 界面布局、按钮 | `web/public/index.html` | 刷新 |
 | 交互逻辑、自动保存、搜索 | `web/public/app.js` | 刷新 |
 | Markdown 渲染规则 | `web/public/markdown.js` | 刷新 |
-| 读写磁盘 / 接口 / 加密 | `web/server.js`、`lib/vault.js` | 重启服务（Ctrl+C 再双击脚本） |
+| 读写磁盘 / 接口 / 加密 | `web/server.js`、`lib/vault.js` | 重启服务（双击 `stop.command` 再双击 `start.command`） |
 | 文本格式（frontmatter、字数） | `lib/model.js` | 桌面版和网页版共用这一份 |
 | 一键排版、时间识别、重复检测 | `lib/tidy.js` | 存盘后刷新（浏览器里也叫 `Tidy`） |
 | 纸色方案 | `web/public/app.js` 里的 `PAPERS` | 刷新 |
