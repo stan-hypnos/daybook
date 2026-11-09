@@ -492,6 +492,9 @@ function nodeToMarkdown(root) {
 
 /** 按空行切段，代码围栏里的空行不切；列表项之间的空行也不切（免得父子层级被拆散） */
 const LIST_LINE_RE = /^\s*([-*+]|\d+[.)])\s+/;
+/** 列表行的符号类型：有序 ol / 无序 ul，不是列表行返回空 */
+const listKindOf = (line) =>
+  /^\s*\d+[.)]\s+/.test(line) ? 'ol' : /^\s*[-*+]\s+/.test(line) ? 'ul' : '';
 function splitBlocks(src) {
   const lines = String(src || '').replace(/\r\n?/g, '\n').split('\n');
   const out = [];
@@ -510,12 +513,10 @@ function splitBlocks(src) {
         }
       }
       const prevLine = cur.length ? cur[cur.length - 1] : null;
-      if (
-        prevLine !== null &&
-        LIST_LINE_RE.test(prevLine) &&
-        next !== null &&
-        LIST_LINE_RE.test(next)
-      ) {
+      const prevKind = prevLine ? listKindOf(prevLine) : '';
+      const nextKind = next ? listKindOf(next) : '';
+      // 只有同一类列表（都是无序、或者都是有有序）才当作没断，符号换了就是两块
+      if (prevKind && nextKind && prevKind === nextKind) {
         if (cur.length > 1) cur.push('');
         continue;
       }

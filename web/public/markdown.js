@@ -148,17 +148,27 @@
       }
 
       // 列表（支持缩进层级：缩进比上一项深就是上一项的子级；
-      // 项与项之间隔了空行也还是同一棵，不会断成两个列表）
+      // 项与项之间隔了空行也还是同一棵，但有序和无序不能混在一棵里）
       if (LIST_LINE_RE.test(line)) {
         const items = [];
+        let kind = '';
         while (i < lines.length) {
           const raw = lines[i];
           if (LIST_LINE_RE.test(raw)) {
-            const indent = raw.match(/^\s*/)[0].replace(/\t/g, '    ').length;
             const ordered = /^\s*\d+[.)]\s+/.test(raw);
+            const k = ordered ? 'ol' : 'ul';
+            if (!kind) kind = k;
+            else if (kind !== k) break; // 符号变了：这是另一个列表，不并进来
+            const indent = raw.match(/^\s*/)[0].replace(/\t/g, '    ').length;
             const num = ordered ? parseInt(raw.match(/^\s*(\d+)/)[1], 10) : 0;
             const text = raw.replace(/^\s*([-*+]|\d+[.)])\s+/, '');
             items.push({ indent, ordered, num, text });
+            i++;
+            continue;
+          }
+          // 缩进的续行（没有列表符号）：并进上一项，别让它变成独立段落
+          if (items.length && !/^\s*$/.test(raw) && /^\s+/.test(raw) && !/^```/.test(raw.trim())) {
+            items[items.length - 1].text += ' ' + raw.trim();
             i++;
             continue;
           }
@@ -166,8 +176,12 @@
             let j = i;
             while (j < lines.length && /^\s*$/.test(lines[j])) j++;
             if (j < lines.length && LIST_LINE_RE.test(lines[j])) {
-              i = j;
-              continue;
+              const nextOrdered = /^\s*\d+[.)]\s+/.test(lines[j]);
+              const nextKind = nextOrdered ? 'ol' : 'ul';
+              if (nextKind === kind) {
+                i = j;
+                continue;
+              }
             }
           }
           break;
