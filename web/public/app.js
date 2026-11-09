@@ -1485,7 +1485,8 @@ function bind() {
     if (state.dirty) await saveNow();
     try {
       const res = await api('/api/export', { method: 'POST' });
-      showBanner(`已导出 ${res.count} 篇明文 Markdown 到 ${res.dir}`, null, null);
+      const img = res.assets ? `、${res.assets} 张图片` : '';
+      showBanner(`已导出 ${res.count} 篇明文 Markdown${img} 到 ${res.dir}`, null, null);
     } catch (err) {
       showBanner('导出失败：' + err.message);
     }
