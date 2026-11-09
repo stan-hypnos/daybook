@@ -11,7 +11,7 @@
     "web": "node web/server.js",
     "web:lan": "node web/server.js --lan",
     "desktop": "electron .",
-    "test": "node tools/test-store.js && node tools/test-vault.js && node tools/test-import.js",
+    "test": "node tools/test-store.js && node tools/test-vault.js && node tools/test-import.js && node tools/test-tidy.js",
     "demo": "node tools/seed-demo.js",
     "dist:mac": "electron-builder --mac dmg zip",
     "dist:win": "electron-builder --win nsis",

@@ -9,6 +9,7 @@ const os = require('os');
 const crypto = require('crypto');
 
 const { EncryptedVault, VaultError } = require('../lib/vault');
+const tidy = require('../lib/tidy');
 
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const VAULT_DIR = process.env.DAYBOOK_VAULT
@@ -33,6 +34,10 @@ const MIME = {
   '.svg': 'image/svg+xml',
   '.ico': 'image/x-icon',
   '.json': 'application/json; charset=utf-8',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
 };
 
 const SECURITY_HEADERS = {
@@ -119,6 +124,21 @@ function requireSession(req, res) {
 /* ------------------------------ 静态文件 ------------------------------ */
 
 function serveStatic(req, res, urlPath) {
+  // 排版 / 整理引擎与 Node 端共用同一份源码，直接从这里给浏览器
+  if (urlPath === '/tidy.js') {
+    return fs.readFile(path.join(__dirname, '..', 'lib', 'tidy.js'), (err, data) => {
+      if (err) {
+        res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', ...SECURITY_HEADERS });
+        return res.end('Not found');
+      }
+      res.writeHead(200, {
+        'Content-Type': 'text/javascript; charset=utf-8',
+        'Cache-Control': 'no-cache',
+        ...SECURITY_HEADERS,
+      });
+      res.end(data);
+    });
+  }
   const rel = urlPath === '/' ? 'index.html' : urlPath.replace(/^\/+/, '');
   const file = path.resolve(PUBLIC_DIR, rel);
   if (!file.startsWith(PUBLIC_DIR + path.sep) && file !== path.join(PUBLIC_DIR, 'index.html')) {
@@ -230,6 +250,116 @@ async function handleApi(req, res, url) {
 
   if (route === 'search' && req.method === 'GET') {
     return sendJson(res, 200, { hits: vault.search(url.searchParams.get('q') || '') });
+  }
+
+  /* ------------------------------ 图片附件 ------------------------------ */
+
+  if (route === 'asset' && req.method === 'POST') {
+    const body = await readBody(req, 24 * 1024 * 1024);
+    const data = String(body.data || '');
+    const m = data.match(/^data:image\/([a-z0-9.+-]+);base64,([\s\S]+)$/i);
+    if (!m) return sendJson(res, 400, { error: 'BAD_IMAGE', message: '图片格式不认识' });
+    const buf = Buffer.from(m[2], 'base64');
+    if (!buf.length) return sendJson(res, 400, { error: 'BAD_IMAGE', message: '图片是空的' });
+    if (buf.length > 20 * 1024 * 1024) {
+      return sendJson(res, 400, { error: 'TOO_LARGE', message: '图片太大（上限 20MB）' });
+    }
+    const mime = m[1].toLowerCase();
+    if (mime.includes('svg')) {
+      return sendJson(res, 400, { error: 'BAD_IMAGE', message: 'SVG 不支持，换成 png 或 jpg 再贴' });
+    }
+    const ext = mime.replace('jpeg', 'jpg').replace(/[^a-z0-9]/g, '') || 'png';
+    const saved = vault.writeAsset(buf, ext);
+    return sendJson(res, 200, {
+      ok: true,
+      name: saved.name,
+      bytes: saved.bytes,
+      url: `/api/asset?name=${encodeURIComponent(saved.name)}`,
+    });
+  }
+
+  if (route === 'asset' && req.method === 'GET') {
+    const name = url.searchParams.get('name') || '';
+    const buf = vault.readAsset(name);
+    const ext = (name.split('.').pop() || '').toLowerCase();
+    res.writeHead(200, {
+      'Content-Type': MIME['.' + ext] || 'application/octet-stream',
+      'Content-Length': buf.length,
+      'Cache-Control': 'private, max-age=31536000, immutable',
+      ...SECURITY_HEADERS,
+    });
+    return res.end(buf);
+  }
+
+  /* ------------------------------ 整理工具箱 ------------------------------ */
+
+  if (route === 'tidy' && req.method === 'POST') {
+    const body = await readBody(req);
+    const action = String(body.action || '');
+    const entries = vault.readAll();
+
+    if (action === 'timestamps') {
+      const candidates = [];
+      for (const e of entries) {
+        if (e.meta.time) continue;
+        const found = tidy.findTime(e.body);
+        if (!found) continue;
+        candidates.push({ date: e.date, time: found.time, raw: found.raw, line: found.line + 1 });
+      }
+      return sendJson(res, 200, { ok: true, total: entries.length, candidates });
+    }
+
+    if (action === 'duplicates') {
+      const candidates = [];
+      for (const e of entries) {
+        const hit = tidy.detectRepeat(e.body);
+        if (!hit) continue;
+        candidates.push({
+          date: e.date,
+          chars: hit.chars,
+          ratio: Math.round(hit.ratio * 100),
+          firstLine: hit.firstLine,
+          secondLine: hit.secondLine,
+          preview: hit.preview,
+        });
+      }
+      return sendJson(res, 200, { ok: true, total: entries.length, candidates });
+    }
+
+    if (action === 'timestamps-apply') {
+      const only = Array.isArray(body.dates) ? new Set(body.dates) : null;
+      const backup = vault.backupAll('timestamps');
+      let updated = 0;
+      for (const e of entries) {
+        if (e.meta.time) continue;
+        if (only && !only.has(e.date)) continue;
+        const found = tidy.findTime(e.body);
+        if (!found) continue;
+        vault.write(e.date, { ...e.meta, time: found.time, body: e.body }, 0);
+        updated++;
+      }
+      return sendJson(res, 200, { ok: true, updated, backup: backup.dir });
+    }
+
+    if (action === 'duplicates-apply') {
+      const only = Array.isArray(body.dates) ? body.dates : null;
+      const backup = vault.backupAll('dedupe');
+      let updated = 0;
+      let saved = 0;
+      for (const e of entries) {
+        if (only && !only.includes(e.date)) continue;
+        const hit = tidy.detectRepeat(e.body);
+        if (!hit) continue;
+        const next = tidy.removeRepeat(e.body, hit);
+        if (next.trim() === e.body.trim()) continue;
+        vault.write(e.date, { ...e.meta, body: next }, 0);
+        updated++;
+        saved += hit.chars;
+      }
+      return sendJson(res, 200, { ok: true, updated, saved, backup: backup.dir });
+    }
+
+    return sendJson(res, 400, { error: 'BAD_ACTION', message: '不认识的整理动作' });
   }
 
   if (route === 'password' && req.method === 'POST') {

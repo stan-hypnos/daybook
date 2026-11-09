@@ -49,8 +49,9 @@
 
     <footer class="sidebar-foot">
       <button id="btnImport" class="ghost">导入</button>
+      <button id="btnTidy" class="ghost">整理</button>
       <button id="btnTheme" class="ghost">主题</button>
-      <button id="btnExport" class="ghost">导出明文</button>
+      <button id="btnExport" class="ghost">导出</button>
       <button id="btnLock" class="ghost">锁定</button>
     </footer>
   </aside>
@@ -67,8 +68,28 @@
         <div class="sub" id="entrySub"></div>
       </div>
       <div class="head-right">
+        <button id="btnPaper" class="btn" title="换个纸色">纸色</button>
+        <button id="btnTypeset" class="btn" title="一键排版">排版</button>
         <button id="btnToday" class="btn">今天</button>
         <button id="btnPreview" class="btn">预览</button>
+      </div>
+
+      <div class="popover" id="paperPop" hidden>
+        <div class="pop-head">纸色 <span>换成你看着舒服的那张</span></div>
+        <div class="swatches" id="paperSwatches"></div>
+      </div>
+
+      <div class="popover" id="typesetPop" hidden>
+        <div class="pop-head">文字排版助手 <span>选中了文字就只改选中</span></div>
+        <div class="ts-options">
+          <label class="check"><input type="checkbox" id="tsCjkSpace" checked /> 中文与英文、数字之间加空格</label>
+          <label class="check"><input type="checkbox" id="tsPunct" checked /> 中文语境标点统一成全角</label>
+          <label class="check"><input type="checkbox" id="tsSpaces" checked /> 去掉多余空格与行尾空格</label>
+          <label class="check"><input type="checkbox" id="tsHalf" checked /> 全角数字、字母转回半角</label>
+          <label class="check"><input type="checkbox" id="tsBlank" checked /> 连续空行压缩成一段</label>
+        </div>
+        <div class="ts-hint" id="tsHint">作用范围：全文</div>
+        <button id="tsRun" class="primary">一键整理</button>
       </div>
     </header>
 
@@ -99,6 +120,10 @@
           <option>雾</option>
           <option>风</option>
         </select>
+      </label>
+      <label class="meta-field grow">
+        <span>时间</span>
+        <input id="time" type="text" inputmode="numeric" maxlength="5" placeholder="16:47" autocomplete="off" />
       </label>
       <label class="meta-field grow">
         <span>标签</span>
@@ -140,6 +165,24 @@
   </div>
 </div>
 
+<!-- 整理过往日记 -->
+<div class="modal" id="tidyModal" hidden>
+  <div class="modal-card wide">
+    <h3>整理过往日记</h3>
+    <p class="modal-note">先扫描、看清楚，再动手。每次执行前都会把现有密文整份备份到 <code>.daybook/backup-*</code>，不满意可以整份还原。</p>
+    <div class="tidy-tabs">
+      <button id="tabTime" class="btn is-on">补时间标签</button>
+      <button id="tabDup" class="btn">删重复内容</button>
+    </div>
+    <div class="tidy-result" id="tidyResult">点下面「扫描」，先看看有多少篇要处理。</div>
+    <div class="modal-actions">
+      <button id="tidyClose" class="btn">关闭</button>
+      <button id="tidyScan" class="btn">扫描</button>
+      <button id="tidyApply" class="primary" hidden>确认执行</button>
+    </div>
+  </div>
+</div>
+
 <!-- 导入 -->
 <div class="modal" id="importModal" hidden>
   <div class="modal-card">
@@ -156,6 +199,7 @@
   </div>
 </div>
 
+<script src="tidy.js"></script>
 <script src="markdown.js"></script>
 <script src="app.js"></script>
 </body>

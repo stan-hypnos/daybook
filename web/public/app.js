@@ -20,6 +20,7 @@ const els = {
   sub: $('entrySub'),
   mood: $('mood'),
   weather: $('weather'),
+  time: $('time'),
   tags: $('tags'),
   editor: $('editor'),
   preview: $('previewPane'),
@@ -49,6 +50,26 @@ const els = {
   importHint: $('importHint'),
   importCancel: $('importCancel'),
   importRun: $('importRun'),
+  btnPaper: $('btnPaper'),
+  paperPop: $('paperPop'),
+  paperSwatches: $('paperSwatches'),
+  btnTypeset: $('btnTypeset'),
+  typesetPop: $('typesetPop'),
+  tsCjkSpace: $('tsCjkSpace'),
+  tsPunct: $('tsPunct'),
+  tsSpaces: $('tsSpaces'),
+  tsHalf: $('tsHalf'),
+  tsBlank: $('tsBlank'),
+  tsHint: $('tsHint'),
+  tsRun: $('tsRun'),
+  btnTidy: $('btnTidy'),
+  tidyModal: $('tidyModal'),
+  tabTime: $('tabTime'),
+  tabDup: $('tabDup'),
+  tidyResult: $('tidyResult'),
+  tidyClose: $('tidyClose'),
+  tidyScan: $('tidyScan'),
+  tidyApply: $('tidyApply'),
 };
 
 const state = {
@@ -164,6 +185,31 @@ function relLabel(ds) {
   return '';
 }
 
+/** 把用户输入的时间收敛成 24 小时制 HH:MM；认不出来返回 null */
+function normalizeTime(raw) {
+  const s = String(raw || '').trim().replace(/[：.．。]/g, ':');
+  if (!s) return '';
+  let m = s.match(/^(\d{1,2})$/);
+  if (m) {
+    const h = Number(m[1]);
+    return h <= 23 ? pad(h) + ':00' : null;
+  }
+  m = s.match(/^(\d{3,4})$/);
+  if (m) {
+    const v = m[1].padStart(4, '0');
+    const h = Number(v.slice(0, 2));
+    const mi = Number(v.slice(2));
+    return h <= 23 && mi <= 59 ? `${v.slice(0, 2)}:${v.slice(2)}` : null;
+  }
+  m = s.match(/^(\d{1,2}):(\d{1,2})$/);
+  if (m) {
+    const h = Number(m[1]);
+    const mi = Number(m[2]);
+    return h <= 23 && mi <= 59 ? `${pad(h)}:${pad(mi)}` : null;
+  }
+  return null;
+}
+
 /* ------------------------------ 渲染 ------------------------------ */
 
 const parseTags = (str) =>
@@ -186,6 +232,7 @@ function highlight(text, q) {
 function entryRow(item, opts = {}) {
   const d = asDate(item.date);
   const pills = [];
+  if (item.time) pills.push(`<span class="pill is-time">${MD.esc(item.time)}</span>`);
   if (item.mood) pills.push(`<span class="pill">${MD.esc(item.mood)}</span>`);
   if (item.tags && item.tags.length) pills.push(`<span class="pill">#${MD.esc(item.tags[0])}</span>`);
   const text = item.snippet || item.preview || '';
@@ -329,11 +376,286 @@ const hideBanner = () => {
   state.bannerAction = null;
 };
 
+/* ------------------------------ 图片 ------------------------------ */
+
+function fileToDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+
+function loadImageEl(src) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = reject;
+    img.src = src;
+  });
+}
+
+/** 大图先缩到最长边 1800，避免动辄十几 MB 塞进密文仓库 */
+async function shrinkImage(file) {
+  if (file.size <= 1.2 * 1024 * 1024) return fileToDataUrl(file);
+  const dataUrl = await fileToDataUrl(file);
+  const img = await loadImageEl(dataUrl);
+  const max = 1800;
+  const scale = Math.min(1, max / Math.max(img.width, img.height));
+  if (scale === 1 && file.size <= 4 * 1024 * 1024) return dataUrl;
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(img.width * scale));
+  canvas.height = Math.max(1, Math.round(img.height * scale));
+  const ctx = canvas.getContext('2d');
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  const keepPng = file.type === 'image/png' && canvas.width * canvas.height <= 2400000;
+  return canvas.toDataURL(keepPng ? 'image/png' : 'image/jpeg', 0.9);
+}
+
+function insertAtCursor(text) {
+  const ed = els.editor;
+  const s = ed.selectionStart ?? ed.value.length;
+  const e = ed.selectionEnd ?? ed.value.length;
+  const needNL = s > 0 && ed.value[s - 1] !== '\n';
+  const chunk = (needNL ? '\n' : '') + text + '\n';
+  ed.value = ed.value.slice(0, s) + chunk + ed.value.slice(e);
+  const caret = s + chunk.length;
+  ed.selectionStart = ed.selectionEnd = caret;
+  ed.dispatchEvent(new Event('input'));
+  ed.focus();
+}
+
+async function uploadImages(files) {
+  const list = Array.from(files).filter((f) => f && f.type && f.type.startsWith('image/'));
+  if (!list.length) return;
+  for (const file of list) {
+    try {
+      setSaveState('saving');
+      const dataUrl = await shrinkImage(file);
+      const res = await api('/api/asset', { method: 'POST', body: JSON.stringify({ data: dataUrl }) });
+      insertAtCursor(`![图片](${res.url})`);
+      setSaveState('idle');
+    } catch (err) {
+      setSaveState('error');
+      showBanner('图片没存进去：' + err.message);
+      return;
+    }
+  }
+}
+
+/** 把预览里第 idx 张图的宽度写回 Markdown（{width=N}） */
+function setImageWidth(idx, width) {
+  let i = 0;
+  const next = els.editor.value.replace(
+    /!\[([^\]]*)\]\(([^)\s]+)\)(?:\{width=\d+\})?/g,
+    (m) => {
+      const hit = i++ === idx;
+      if (!hit) return m;
+      return m.replace(/\{width=\d+\}$/, '') + `{width=${width}}`;
+    }
+  );
+  if (next === els.editor.value) return;
+  const caret = els.editor.selectionStart;
+  els.editor.value = next;
+  els.editor.selectionStart = els.editor.selectionEnd = caret;
+  els.editor.dispatchEvent(new Event('input'));
+}
+
+/* ------------------------------ 纸色 ------------------------------ */
+
+const PAPERS = [
+  { id: 'xuan', name: '宣纸', bg: '#f7f4ee', panel: '#efeae1', panel2: '#e8e2d7', ink: '#2a2622', soft: '#6d665d', faint: '#9a9288', line: '#ded7cb', accent: '#a65a43', accentSoft: '#f0e2db' },
+  { id: 'wuai', name: '雾霭', bg: '#e8ecf1', panel: '#dfe4ea', panel2: '#d6dce4', ink: '#232a33', soft: '#5d6875', faint: '#8b95a1', line: '#ccd4de', accent: '#5b6b82', accentSoft: '#e0e7ef' },
+  { id: 'qingci', name: '青瓷', bg: '#e6ece7', panel: '#dce4dd', panel2: '#d3ddd5', ink: '#22302a', soft: '#576a60', faint: '#87968c', line: '#cbd8ce', accent: '#5f7b6a', accentSoft: '#dee8e1' },
+  { id: 'nuansha', name: '暖砂', bg: '#f4e9da', panel: '#ebdfcd', panel2: '#e3d6c2', ink: '#3a2c22', soft: '#6f5c4b', faint: '#a08b75', line: '#dbcbb4', accent: '#a8714b', accentSoft: '#f1e1cf' },
+  { id: 'ouhe', name: '藕荷', bg: '#ece6ef', panel: '#e2dae7', panel2: '#d9d0df', ink: '#2d2634', soft: '#635870', faint: '#95889f', line: '#d6cbdc', accent: '#86628f', accentSoft: '#e8dfec' },
+  { id: 'haiyan', name: '海盐', bg: '#e3eae9', panel: '#d8e2e1', panel2: '#cddad8', ink: '#1f2b2a', soft: '#4f6462', faint: '#839794', line: '#c6d5d3', accent: '#55807a', accentSoft: '#dbe8e6' },
+  { id: 'moye', name: '墨夜', bg: '#1b1e22', panel: '#21252a', panel2: '#282d33', ink: '#e8e6e1', soft: '#a7a49d', faint: '#79766f', line: '#2e3338', accent: '#c98a6a', accentSoft: '#33251f' },
+  { id: 'yehang', name: '夜航', bg: '#161c25', panel: '#1d2531', panel2: '#242d3a', ink: '#dfe5ec', soft: '#9aa7b6', faint: '#6e7a89', line: '#2a3342', accent: '#7f9ec4', accentSoft: '#1f2a38' },
+];
+
+const PAPER_VARS = [
+  ['--bg', 'bg'],
+  ['--panel', 'panel'],
+  ['--panel-2', 'panel2'],
+  ['--ink', 'ink'],
+  ['--ink-soft', 'soft'],
+  ['--ink-faint', 'faint'],
+  ['--line', 'line'],
+  ['--accent', 'accent'],
+  ['--accent-soft', 'accentSoft'],
+];
+
+function applyPaper(id) {
+  const paper = PAPERS.find((p) => p.id === id);
+  const root = document.documentElement;
+  if (!paper) {
+    PAPER_VARS.forEach(([v]) => root.style.removeProperty(v));
+    delete root.dataset.paper;
+    localStorage.removeItem('daybook.paper');
+    return;
+  }
+  PAPER_VARS.forEach(([v, key]) => root.style.setProperty(v, paper[key]));
+  root.dataset.paper = paper.id;
+  localStorage.setItem('daybook.paper', paper.id);
+}
+
+function renderSwatches() {
+  const cur = localStorage.getItem('daybook.paper') || 'xuan';
+  const swatch = (p) =>
+    `<button class="swatch ${p.id === cur ? 'is-on' : ''}" data-paper="${p.id}" title="${p.name}">
+      <span class="swatch-chip" style="background:${p.bg};border-color:${p.line}">
+        <span class="swatch-ink" style="background:${p.ink}"></span>
+      </span>
+      <span class="swatch-name">${p.name}</span>
+    </button>`;
+  els.paperSwatches.innerHTML =
+    PAPERS.map(swatch).join('') +
+    `<button class="swatch ${cur === 'none' ? 'is-on' : ''}" data-paper="none" title="跟随深浅主题">
+      <span class="swatch-chip is-auto"><span class="swatch-ink"></span></span>
+      <span class="swatch-name">跟随主题</span>
+    </button>`;
+}
+
+/* ------------------------------ 排版助手 ------------------------------ */
+
+function currentTypesetOptions() {
+  return {
+    cjkSpace: els.tsCjkSpace.checked,
+    punct: els.tsPunct.checked,
+    spaces: els.tsSpaces.checked,
+    halfwidth: els.tsHalf.checked,
+    blankLines: els.tsBlank.checked,
+  };
+}
+
+function updateTypesetHint() {
+  const ed = els.editor;
+  const hasSel = ed.selectionEnd > ed.selectionStart;
+  const n = ed.selectionEnd - ed.selectionStart;
+  els.tsHint.textContent = hasSel ? `作用范围：选中的 ${n} 个字` : '作用范围：全文';
+}
+
+function runTypeset() {
+  const ed = els.editor;
+  const hasSel = ed.selectionEnd > ed.selectionStart;
+  const start = ed.selectionStart;
+  const end = ed.selectionEnd;
+  const src = hasSel ? ed.value.slice(start, end) : ed.value;
+  const out = window.Tidy.tidyText(src, currentTypesetOptions());
+  if (out === src) {
+    showBanner('已经很整齐了，这一版没有需要动的地方。');
+    return;
+  }
+  ed.value = hasSel ? ed.value.slice(0, start) + out + ed.value.slice(end) : out;
+  ed.setSelectionRange(hasSel ? start : 0, hasSel ? start + out.length : out.length);
+  ed.dispatchEvent(new Event('input'));
+  els.typesetPop.hidden = true;
+  showBanner(hasSel ? '选中的文字已整理。' : '全文已整理：空格、标点、空行都顺过了。');
+  ed.focus();
+}
+
+/* ------------------------------ 整理过往日记 ------------------------------ */
+
+let tidyMode = 'time';
+let tidyCandidates = [];
+
+function setTidyMode(mode) {
+  tidyMode = mode;
+  els.tabTime.classList.toggle('is-on', mode === 'time');
+  els.tabDup.classList.toggle('is-on', mode === 'dup');
+  tidyCandidates = [];
+  els.tidyApply.hidden = true;
+  els.tidyResult.innerHTML =
+    mode === 'time'
+      ? '点「扫描」，看看有多少篇旧日记能从正文里认出时间。'
+      : '点「扫描」，看看哪些篇里同一段内容被复制了两遍。';
+}
+
+async function scanTidy() {
+  els.tidyScan.disabled = true;
+  els.tidyScan.textContent = '扫描中…';
+  els.tidyResult.textContent = '正在解锁并逐篇检查…';
+  try {
+    if (state.dirty) await saveNow();
+    const action = tidyMode === 'time' ? 'timestamps' : 'duplicates';
+    const res = await api('/api/tidy', { method: 'POST', body: JSON.stringify({ action }) });
+    tidyCandidates = res.candidates || [];
+    if (!tidyCandidates.length) {
+      els.tidyApply.hidden = true;
+      els.tidyResult.innerHTML =
+        tidyMode === 'time'
+          ? `扫过 ${res.total} 篇，没有发现可补的时间。`
+          : `扫过 ${res.total} 篇，没有发现整段重复。`;
+      return;
+    }
+    if (tidyMode === 'time') {
+      els.tidyResult.innerHTML =
+        `<div class="tidy-count">${tidyCandidates.length} 篇能从正文里认出时间（共 ${res.total} 篇）</div>` +
+        `<div class="tidy-list">` +
+        tidyCandidates
+          .map(
+            (c) =>
+              `<div class="tidy-row"><b>${c.date}</b><span class="tidy-time">${c.time}</span><span class="tidy-raw">来自第 ${c.line} 行「${MD.esc(c.raw)}」</span></div>`
+          )
+          .join('') +
+        `</div>`;
+    } else {
+      els.tidyResult.innerHTML =
+        `<div class="tidy-count">${tidyCandidates.length} 篇发现重复内容（共 ${res.total} 篇）</div>` +
+        `<div class="tidy-list">` +
+        tidyCandidates
+          .map(
+            (c) =>
+              `<div class="tidy-row"><b>${c.date}</b><span class="tidy-time">${c.chars} 字 · ${c.ratio}%</span><span class="tidy-raw">第 ${c.secondLine} 行起重复了第 ${c.firstLine} 行那段「${MD.esc(c.preview)}…」</span></div>`
+          )
+          .join('') +
+        `</div>`;
+    }
+    els.tidyApply.hidden = false;
+    els.tidyApply.textContent = `确认执行（${tidyCandidates.length} 篇）`;
+  } catch (err) {
+    els.tidyResult.textContent = '扫描失败：' + err.message;
+  } finally {
+    els.tidyScan.disabled = false;
+    els.tidyScan.textContent = '扫描';
+  }
+}
+
+async function applyTidy() {
+  if (!tidyCandidates.length) return;
+  const label = tidyMode === 'time' ? '补时间' : '删重复';
+  if (!window.confirm(`确认对 ${tidyCandidates.length} 篇执行「${label}」？\n执行前会把现有密文整份备份到 .daybook/backup-*。`)) return;
+  els.tidyApply.disabled = true;
+  els.tidyApply.textContent = '执行中…';
+  try {
+    const action = tidyMode === 'time' ? 'timestamps-apply' : 'duplicates-apply';
+    const dates = tidyCandidates.map((c) => c.date);
+    const res = await api('/api/tidy', { method: 'POST', body: JSON.stringify({ action, dates }) });
+    els.tidyResult.innerHTML =
+      `<div class="tidy-count">完成：${
+        tidyMode === 'time' ? `补上 ${res.updated} 篇的时间` : `删掉 ${res.updated} 篇里的重复内容，省下 ${res.saved} 字`
+      }</div><div class="tidy-raw">原密文备份在 ${MD.esc(res.backup)}</div>`;
+    els.tidyApply.hidden = true;
+    tidyCandidates = [];
+    await loadList();
+    if (state.current) await openEntry(state.current, { force: true });
+    showBanner(`整理完成，备份在 ${res.backup}`);
+  } catch (err) {
+    els.tidyResult.textContent = '执行失败：' + err.message;
+  } finally {
+    els.tidyApply.disabled = false;
+  }
+}
+
 /* ------------------------------ 数据流 ------------------------------ */
 
 function applyEntry(entry) {
   els.mood.value = entry.mood || '';
   els.weather.value = entry.weather || '';
+  els.time.value = entry.time || '';
   els.tags.value = (entry.tags || []).join(', ');
   els.editor.value = entry.body || '';
   state.fileMtime = entry.mtime;
@@ -381,15 +703,24 @@ async function saveNow() {
   clearTimeout(state.saveTimer);
   if (!state.current || !state.dirty || state.saving) return;
 
+  const timeVal = normalizeTime(els.time.value);
+  if (timeVal === null) {
+    setSaveState('error');
+    showBanner('时间写不成 24 小时制，按 16:47 这样填（只写到分钟）。');
+    return;
+  }
+  if (els.time.value !== timeVal) els.time.value = timeVal;
+
   const payload = {
     date: state.current,
     mood: els.mood.value,
     weather: els.weather.value,
+    time: timeVal,
     tags: parseTags(els.tags.value),
     body: els.editor.value,
     baseMtime: state.fileMtime || 0,
   };
-  const hasContent = payload.body.trim() || payload.mood || payload.weather || payload.tags.length;
+  const hasContent = payload.body.trim() || payload.mood || payload.weather || payload.time || payload.tags.length;
   if (!hasContent && !state.fileMtime) {
     state.dirty = false;
     setSaveState('idle');
@@ -504,6 +835,9 @@ async function boot() {
   const theme = localStorage.getItem('daybook.theme');
   if (theme) document.documentElement.dataset.theme = theme;
 
+  const paper = localStorage.getItem('daybook.paper');
+  if (paper && paper !== 'none' && paper !== 'xuan') applyPaper(paper);
+
   const status = await api('/api/status');
   if (!status.initialized) return toGate('setup');
   if (status.unlocked) return enterApp();
@@ -549,8 +883,34 @@ function bind() {
   };
 
   els.editor.addEventListener('input', onEdit);
-  [els.mood, els.weather].forEach((el) => el.addEventListener('change', onEdit));
+  [els.mood, els.weather, els.time].forEach((el) => el.addEventListener('change', onEdit));
+  els.time.addEventListener('blur', () => {
+    const v = normalizeTime(els.time.value);
+    if (v !== null) els.time.value = v;
+  });
   els.tags.addEventListener('change', onEdit);
+
+  // 粘贴 / 拖入图片：存进加密附件目录，正文里插一条 Markdown
+  els.editor.addEventListener('paste', (e) => {
+    const items = Array.from((e.clipboardData && e.clipboardData.items) || []);
+    const files = items
+      .filter((it) => it.kind === 'file' && it.type && it.type.startsWith('image/'))
+      .map((it) => it.getAsFile())
+      .filter(Boolean);
+    if (!files.length) return;
+    e.preventDefault();
+    uploadImages(files);
+  });
+  els.editor.addEventListener('dragover', (e) => {
+    const items = Array.from((e.dataTransfer && e.dataTransfer.items) || []);
+    if (items.some((it) => it.type && it.type.startsWith('image/'))) e.preventDefault();
+  });
+  els.editor.addEventListener('drop', (e) => {
+    const files = Array.from((e.dataTransfer && e.dataTransfer.files) || []).filter((f) => f.type.startsWith('image/'));
+    if (!files.length) return;
+    e.preventDefault();
+    uploadImages(files);
+  });
 
   els.list.addEventListener('click', (e) => {
     const head = e.target.closest('.group-head');
@@ -573,6 +933,88 @@ function bind() {
     if (!state.previewOn) els.editor.focus();
     localStorage.setItem('daybook.preview', state.previewOn ? '1' : '0');
   });
+
+  // 预览里拖动图片右下角改尺寸，松手写回正文
+  els.preview.addEventListener('pointerdown', (e) => {
+    const grip = e.target.closest('.md-img-grip');
+    if (!grip) return;
+    const wrap = grip.closest('.md-img');
+    const img = wrap && wrap.querySelector('img');
+    if (!img) return;
+    e.preventDefault();
+    const idx = Number(wrap.dataset.img);
+    const startX = e.clientX;
+    const startW = img.getBoundingClientRect().width;
+    let width = Math.round(startW);
+    const move = (ev) => {
+      width = Math.max(80, Math.min(1600, Math.round(startW + ev.clientX - startX)));
+      img.style.width = width + 'px';
+    };
+    const up = () => {
+      grip.removeEventListener('pointermove', move);
+      grip.removeEventListener('pointerup', up);
+      grip.removeEventListener('pointercancel', up);
+      setImageWidth(idx, width);
+    };
+    try {
+      grip.setPointerCapture(e.pointerId);
+    } catch {
+      /* 忽略 */
+    }
+    grip.addEventListener('pointermove', move);
+    grip.addEventListener('pointerup', up);
+    grip.addEventListener('pointercancel', up);
+  });
+
+  // 纸色
+  renderSwatches();
+  els.btnPaper.addEventListener('click', (e) => {
+    e.stopPropagation();
+    els.paperPop.hidden = !els.paperPop.hidden;
+    els.typesetPop.hidden = true;
+    renderSwatches();
+  });
+  els.paperSwatches.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-paper]');
+    if (!btn) return;
+    applyPaper(btn.dataset.paper === 'none' ? null : btn.dataset.paper);
+    renderSwatches();
+  });
+
+  // 排版助手
+  els.btnTypeset.addEventListener('click', (e) => {
+    e.stopPropagation();
+    els.typesetPop.hidden = !els.typesetPop.hidden;
+    els.paperPop.hidden = true;
+    updateTypesetHint();
+  });
+  els.tsRun.addEventListener('click', runTypeset);
+  document.addEventListener('selectionchange', () => {
+    if (!els.typesetPop.hidden) updateTypesetHint();
+  });
+  document.addEventListener('click', (e) => {
+    if (
+      !e.target.closest('.popover') &&
+      !e.target.closest('#btnPaper') &&
+      !e.target.closest('#btnTypeset')
+    ) {
+      els.paperPop.hidden = true;
+      els.typesetPop.hidden = true;
+    }
+  });
+
+  // 整理过往日记
+  els.btnTidy.addEventListener('click', () => {
+    els.tidyModal.hidden = false;
+    setTidyMode('time');
+  });
+  els.tidyClose.addEventListener('click', () => {
+    els.tidyModal.hidden = true;
+  });
+  els.tabTime.addEventListener('click', () => setTidyMode('time'));
+  els.tabDup.addEventListener('click', () => setTidyMode('dup'));
+  els.tidyScan.addEventListener('click', scanTidy);
+  els.tidyApply.addEventListener('click', applyTidy);
 
   // 导入
   const closeImport = () => {
@@ -618,6 +1060,7 @@ function bind() {
   });
 
   els.btnTheme.addEventListener('click', () => {
+    applyPaper(null); // 深浅主题和纸色会互相打架，切主题时先退回默认纸
     const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
     document.documentElement.dataset.theme = next;
     localStorage.setItem('daybook.theme', next);
