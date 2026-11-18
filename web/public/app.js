@@ -798,17 +798,21 @@ function splitAtCaret() {
   // 回车后新段如果本身就带着列表标记（列表块里的下一行），就别再加一个前缀
   const prefix = listPrefix(headSrc);
   const tailHasMark = /^[\s]*([-*+]|\d+[.)])\s+/.test(tail);
-  const nb = blockNode(tailHasMark ? tail.replace(/^\s+/, '') : prefix + tail);
+  const content = tailHasMark ? tail.replace(/^\s+/, '') : prefix + tail;
+  const nb = blockNode(content);
   blk.parentNode.insertBefore(nb, blk.nextSibling);
   edState.editing = null;
   paintBlock(blk);
   enterEdit(nb, null, false);
+  // 续出来的列表标记（"2. " / "- "）不该挡着输入：光标要落在标记后面
+  if (!tailHasMark && prefix) placeCaret(nb, prefix.length);
   els.editor.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
 function listPrefix(src) {
   const t = String(src || '').trim();
-  const m = /^([-*+]|\d+[.)])\s+/.exec(t);
+  // 行里只有标记本身（"2."、"2. "、"2. ")也算列表，别把续号弄丢
+  const m = /^([-*+]|\d+[.)])(?:\s+|$)/.exec(t);
   if (!m) return '';
   if (/^\d/.test(m[1])) {
     const n = parseInt(m[1], 10) + 1;
