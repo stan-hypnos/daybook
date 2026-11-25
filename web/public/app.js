@@ -709,6 +709,48 @@ function caretAtBlockStart(blk) {
   }
 }
 
+/** 识别一行的列表标记：返回 {indent, mark, raw} 或 null
+ *  支持：-  *  +  ｜  1.  2)  ｜  a.  A) 等 */
+function lineMarker(line) {
+  const m = /^(\s*)([-*+]|\d+[.)]|[a-zA-Z][.)])\s+/.exec(line || '');
+  if (!m) return null;
+  return { indent: m[1], mark: m[2], raw: m[0] };
+}
+
+/** 生成下一个标记串：保留原缩进，序号 +1（数字/字母都递增） */
+function nextMarker(line) {
+  const lm = lineMarker(line);
+  if (!lm) return '';
+  const { indent, mark } = lm;
+  if (/^[-*+]$/.test(mark)) return indent + mark + ' ';
+  const sep = mark.slice(-1);
+  if (/^\d/.test(mark)) {
+    return indent + (parseInt(mark, 10) + 1) + sep + ' ';
+  }
+  const ch = mark[0];
+  const code = ch.toUpperCase().charCodeAt(0);
+  if (code >= 90) return indent + mark + ' '; // 到 z/Z 不再递增
+  const next = ch === ch.toLowerCase()
+    ? String.fromCharCode(code + 1).toLowerCase()
+    : String.fromCharCode(code + 1);
+  return indent + next + sep + ' ';
+}
+
+/** 光标在当前编辑块内的可见文本偏移（用于缩进后保持光标位置） */
+function caretOffsetIn(blk) {
+  const sel = window.getSelection();
+  if (!sel.rangeCount) return 0;
+  const r = sel.getRangeAt(0);
+  try {
+    const h = document.createRange();
+    h.setStart(blk, 0);
+    h.setEnd(r.startContainer, r.startOffset);
+    return h.toString().replace(/\u200b/g, '').length;
+  } catch {
+    return 0;
+  }
+}
+
 /** 选中整个编辑区（跨块）。块是各自的编辑宿主，浏览器默认只选得到一块，
  *  这里手动建一个覆盖全部内容的 Range，复制时再换回 Markdown 源码。 */
 function selectAllEditor() {
@@ -795,17 +837,26 @@ function splitAtCaret() {
   blk.setAttribute('contenteditable', 'true');
   blk.classList.add('is-editing');
 
-  // 回车后新段如果本身就带着列表标记（列表块里的下一行），就别再加一个前缀
-  const prefix = listPrefix(headSrc);
-  const tailHasMark = /^[\s]*([-*+]|\d+[.)])\s+/.test(tail);
-  const content = tailHasMark ? tail.replace(/^\s+/, '') : prefix + tail;
+  // 续号要看光标所在的那一行（块内最后一行），不是整块的第一行——
+  // 这样嵌套的 "a. "、"  2. " 也能正确续出 "b. "、"  3. "，缩进层级保持不变
+  const curLine = head.split('\n').pop() || '';
+  const tailFirstLine = tail.split('\n')[0] || '';
+  const lm = lineMarker(curLine);
+  // 去掉标记后当前行没内容 = 空列表项：回车退出列表，不续号（飞书/Typora 行为）
+  const curContent = lm ? curLine.slice(lm.raw.length).trim() : curLine.trim();
+  const tailHasMark = /^\s*([-*+]|\d+[.)]|[a-zA-Z][.)])\s+/.test(tailFirstLine);
+  const newPrefix = (!curContent || tailHasMark) ? '' : nextMarker(curLine);
+
+  const content = tailHasMark
+    ? tail.replace(/^\s+/, '')
+    : newPrefix + tail;
   const nb = blockNode(content);
   blk.parentNode.insertBefore(nb, blk.nextSibling);
   edState.editing = null;
   paintBlock(blk);
   enterEdit(nb, null, false);
-  // 续出来的列表标记（"2. " / "- "）不该挡着输入：光标要落在标记后面
-  if (!tailHasMark && prefix) placeCaret(nb, prefix.length);
+  // 续出来的标记不该挡着输入：光标落在标记后面
+  if (newPrefix) placeCaret(nb, newPrefix.length);
   els.editor.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
@@ -1291,6 +1342,23 @@ function bind() {
       return;
     }
 
+    // Tab：整块加两级缩进；Shift+Tab：反缩进（飞书文档里列表项的 Tab 行为）
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      const src = nodeToMarkdown(blk);
+      const pos = caretOffsetIn(blk);
+      const lines = src.split('\n');
+      const nextLines = e.shiftKey
+        ? lines.map((l) => l.replace(/^ {1,2}/, ''))
+        : lines.map((l) => (l ? '  ' + l : l));
+      const nextSrc = nextLines.join('\n');
+      blk.textContent = '';
+      blk.appendChild(sourceNodes(nextSrc));
+      placeCaret(blk, e.shiftKey ? Math.max(0, pos - 2) : pos + 2);
+      els.editor.dispatchEvent(new Event('input', { bubbles: true }));
+      return;
+    }
+
     // 段首退格：空段落就删掉，回到上一段末尾
     if (e.key === 'Backspace' && !nodeToMarkdown(blk).replace(/\n/g, '').trim()) {
       const prev = blk.previousElementSibling;
@@ -1306,6 +1374,20 @@ function bind() {
       enterEdit(prev, null, true);
       els.editor.dispatchEvent(new Event('input', { bubbles: true }));
       return;
+    }
+
+    // 缩进子项（前面有空格）在块首按退格：先减一级缩进，别直接合并
+    if (e.key === 'Backspace' && !e.altKey && !e.metaKey && !e.ctrlKey && caretAtBlockStart(blk)) {
+      const src = nodeToMarkdown(blk);
+      if (/^ {2,}/.test(src)) {
+        const stripped = src.replace(/^ {1,2}/, '');
+        blk.textContent = '';
+        blk.appendChild(sourceNodes(stripped));
+        placeCaret(blk, 0);
+        e.preventDefault();
+        els.editor.dispatchEvent(new Event('input', { bubbles: true }));
+        return;
+      }
     }
 
     // 段首退格（这一段有内容）：并到上一段的末尾，光标停在拼接处
