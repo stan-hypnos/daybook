@@ -1,6 +1,6 @@
 {
   "name": "daybook",
-  "version": "1.2.12",
+  "version": "1.2.13",
   "description": "本地优先的加密日记：网页前端 + 本地服务，文件级 AES-256 加密，配合 Syncthing 在 Mac 与 Windows 之间同步",
   "main": "desktop/main.js",
   "author": "Stanley",

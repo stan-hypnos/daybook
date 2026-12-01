@@ -26,6 +26,7 @@ const els = {
   wordCount: $('wordCount'),
   saveState: $('saveState'),
   btnToday: $('btnToday'),
+  btnNew: $('btnNew'),
   btnExport: $('btnExport'),
   btnLock: $('btnLock'),
   btnPassword: $('btnPassword'),
@@ -251,14 +252,16 @@ function highlight(text, q) {
 
 function entryRow(item, opts = {}) {
   const d = asDate(item.date);
+  const id = item.id || item.date;
   const pills = [];
+  if (item.seq > 1) pills.push(`<span class="pill is-seq">第${item.seq}篇</span>`);
   if (item.time) pills.push(`<span class="pill is-time">${MD.esc(item.time)}</span>`);
   if (item.mood) pills.push(`<span class="pill">${MD.esc(item.mood)}</span>`);
   if (item.tags && item.tags.length) pills.push(`<span class="pill">#${MD.esc(item.tags[0])}</span>`);
   const text = item.snippet || item.preview || '';
   const body = text ? highlight(text, opts.q || '') : `<span style="opacity:.55">空白</span>`;
   const words = item.words ? `${item.words} 字` : '';
-  return `<button class="entry ${item.date === state.current ? 'is-active' : ''}" data-date="${item.date}">
+  return `<button class="entry ${id === state.current ? 'is-active' : ''}" data-id="${id}">
     <div class="entry-day">${d.getDate()}<small>${WEEK_SHORT[d.getDay()]}</small></div>
     <div class="entry-body">
       <div class="entry-line">${pills.join('')}${words ? `<span style="margin-left:auto;font-size:10.5px;color:var(--ink-faint);font-weight:400">${words}</span>` : ''}</div>
@@ -435,6 +438,8 @@ async function shrinkImage(file) {
 
 const IMG_MD_RE = /!\[([^\]]*)\]\(([^)\s]+)\)(?:\{width=(\d+)\})?/g;
 const edState = { editing: null, selectAll: false };
+/** 按下去但还没决定是「点一下进编辑」还是「拖一段选文字」 */
+let pendingEdit = null;
 const PLACEHOLDER =
   '今天发生了什么？\n\n支持 Markdown：# 标题、**加粗**、- 列表、> 引用、`代码`\n\n截图直接 ⌘V 粘贴，就在这儿显示';
 
@@ -761,6 +766,66 @@ function selectAllEditor() {
   sel.removeAllRanges();
   sel.addRange(range);
   edState.selectAll = true;
+}
+
+/** 光标前有多少个「看得见的字」（图片、零宽字符不算），和 visibleIndexAtPoint 同一套算法 */
+function visibleTextBefore(blk, node, offset) {
+  if (!node || !blk.contains(node)) return null;
+  const pre = document.createRange();
+  try {
+    pre.setStart(blk, 0);
+    pre.setEnd(node, offset);
+  } catch {
+    return null;
+  }
+  let n = 0;
+  pre.cloneContents().childNodes.forEach((c) => {
+    if (c.nodeType === 3) n += c.nodeValue.replace(/\u200b/g, '').length;
+    else if (c.nodeName !== 'IMG' && !(c.classList && c.classList.contains('md-img'))) {
+      n += c.textContent.replace(/\u200b/g, '').length;
+    }
+  });
+  return n;
+}
+
+/** 把当前选区换成 Markdown 源码：管它选的是句子还是半段，符号不丢 */
+function markdownOfSelection() {
+  const sel = window.getSelection();
+  if (!sel || !sel.rangeCount) return '';
+  const range = sel.getRangeAt(0);
+  if (range.collapsed) return '';
+  const parts = [];
+  for (const b of els.editor.querySelectorAll('.blk')) {
+    let hit = false;
+    try {
+      hit = range.intersectsNode(b);
+    } catch {
+      hit = false;
+    }
+    if (!hit) continue;
+    const src = (b === edState.editing ? nodeToMarkdown(b) : b.dataset.src || '').replace(/\n+$/, '');
+    if (!src) continue;
+    const inner = document.createRange();
+    inner.selectNodeContents(b);
+    const startsBefore = range.compareBoundaryPoints(Range.START_TO_START, inner) <= 0;
+    const endsAfter = range.compareBoundaryPoints(Range.END_TO_END, inner) >= 0;
+    if (startsBefore && endsAfter) {
+      parts.push(src);
+      continue;
+    }
+    let si = 0;
+    if (!startsBefore) {
+      const v = visibleTextBefore(b, range.startContainer, range.startOffset);
+      si = v == null ? 0 : visibleIndexToSource(src, v);
+    }
+    let ei = src.length;
+    if (!endsAfter) {
+      const v = visibleTextBefore(b, range.endContainer, range.endOffset);
+      ei = v == null ? src.length : visibleIndexToSource(src, v);
+    }
+    if (ei > si) parts.push(src.slice(si, ei));
+  }
+  return parts.join('\n\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
 function enterEdit(blk, ev, caretAtEnd) {
@@ -1091,18 +1156,26 @@ async function loadList({ silent = false } = {}) {
   return data;
 }
 
-async function openEntry(date, { force = false } = {}) {
+async function openEntry(id, { force = false } = {}) {
   if (state.dirty && !force) await saveNow();
-  const entry = await api(`/api/entry?date=${encodeURIComponent(date)}`);
-  state.current = date;
+  const entry = await api(`/api/entry?date=${encodeURIComponent(id)}`);
+  const key = entry.id || id;
+  const date = entry.date || key.slice(0, 10);
+  state.current = key;
   revealDate(date);
   hideBanner();
-  els.title.textContent = fmtTitle(date);
+  els.title.innerHTML = MD.esc(fmtTitle(date)) + (entry.seq > 1 ? ` <span class="seq-badge">第${entry.seq}篇</span>` : '');
   const rel = relLabel(date);
-  els.sub.textContent = `${WEEK[asDate(date).getDay()]}${rel ? ' · ' + rel : ''} · ${date}.md.enc`;
+  els.sub.textContent = `${WEEK[asDate(date).getDay()]}${rel ? ' · ' + rel : ''} · ${key}.md.enc`;
   applyEntry(entry);
   renderList();
   if (!entry.exists) els.editor.focus();
+}
+
+/** 某一天最后写的那一篇（列表里同一天按序号升序） */
+function latestIdForDate(date) {
+  const items = state.entries.filter((e) => e.date === date);
+  return items.length ? items[items.length - 1].id : date;
 }
 
 function scheduleSave() {
@@ -1180,11 +1253,11 @@ function startPolling() {
       if (!state.searchResults) renderList();
 
       if (state.current) {
-        const item = data.items.find((i) => i.date === state.current);
+        const item = data.items.find((i) => i.id === state.current);
         const remoteMtime = item ? item.mtime : 0;
         if (remoteMtime !== state.fileMtime) {
           if (state.dirty) {
-            showBanner('这一天的内容在别处被改过了，但你正在写。', '载入最新版本', async () => {
+            showBanner('这一篇的内容在别处被改过了，但你正在写。', '载入最新版本', async () => {
               await openEntry(state.current, { force: true });
             });
           } else {
@@ -1229,7 +1302,7 @@ async function enterApp(extra) {
   els.app.hidden = false;
   await loadList({ silent: true });
   const startAt = state.entries.find((e) => e.date === todayStr()) || state.entries[0];
-  await openEntry(startAt ? startAt.date : todayStr());
+  await openEntry(startAt ? startAt.id : todayStr());
   startPolling();
 
   if (extra && extra.imported) {
@@ -1451,15 +1524,38 @@ function bind() {
     const blk = e.target.closest('.blk');
     if (!blk || blk === edState.editing) return;
     edState.selectAll = false;
-    e.preventDefault();
-    enterEdit(blk, e);
+    // 关键：这里不能 preventDefault，也不能马上重排节点，否则浏览器根本起不了拖动选区。
+    // 先记一笔，松手时再看：没拖出选区 = 想编辑，拖出了 = 想选字。
+    pendingEdit = { blk, x: e.clientX, y: e.clientY };
+  });
+
+  // 松手：选区是空的才进编辑；只要拖出了字来，就老老实实留着选区，不抢
+  const finishPointer = (e) => {
+    const pend = pendingEdit;
+    pendingEdit = null;
+    if (!pend) return;
+    const sel = window.getSelection();
+    const hasSel = sel && sel.rangeCount > 0 && !sel.isCollapsed;
+    if (hasSel) return;
+    if (edState.editing === pend.blk) return;
+    enterEdit(pend.blk, e, false);
+  };
+  els.editor.addEventListener('pointerup', finishPointer);
+  document.addEventListener('pointerup', (e) => {
+    if (pendingEdit && !els.editor.contains(e.target)) pendingEdit = null;
+  });
+  document.addEventListener('pointercancel', () => {
+    pendingEdit = null;
   });
 
   // ⌘A / Ctrl+A：整篇全选（块是各自的编辑宿主，浏览器默认只选得中当前一块）
   document.addEventListener('keydown', (e) => {
     if (!(e.metaKey || e.ctrlKey)) return;
     if (e.key.toLowerCase() !== 'a' || e.altKey) return;
-    const insideEditor = els.editor.contains(document.activeElement) || edState.editing || edState.selectAll;
+    const sel0 = window.getSelection();
+    const selInEditor = !!(sel0 && sel0.anchorNode && els.editor.contains(sel0.anchorNode));
+    const insideEditor =
+      els.editor.contains(document.activeElement) || edState.editing || edState.selectAll || selInEditor;
     if (!insideEditor) return;
     // 光标在别的输入框（心情、天气、标签、搜索）时就别抢
     const el = document.activeElement;
@@ -1481,10 +1577,10 @@ function bind() {
     }
   });
 
-  // 全选状态下复制，给的是 Markdown 原文，不是排过版的 HTML 文本
+  // 复制：整个编辑区 → 全文 Markdown；选中一段 → 只把那一段换成 Markdown
+  // （浏览器默认的复制只会给排过版的纯文本，**加粗**、- 列表这些符号全丢）
   els.editor.addEventListener('copy', (e) => {
-    if (!edState.selectAll) return;
-    const text = getEditorMarkdown();
+    const text = edState.selectAll ? getEditorMarkdown() : markdownOfSelection();
     if (!text) return;
     e.preventDefault();
     if (e.clipboardData) {
@@ -1526,10 +1622,27 @@ function bind() {
       return;
     }
     const row = e.target.closest('.entry');
-    if (row) openEntry(row.dataset.date);
+    if (row) openEntry(row.dataset.id);
   });
 
-  els.btnToday.addEventListener('click', () => openEntry(todayStr()));
+  els.btnToday.addEventListener('click', async () => {
+    await openEntry(latestIdForDate(todayStr()));
+    if (!state.entries.some((e) => e.date === todayStr())) {
+      // 今天还是空的：提醒怎么再起一篇
+      showBanner('今天还没写。写满一篇后想接着写，点右边「新一篇」。', null, null);
+    }
+  });
+
+  // 同一天再起一篇：今天已经有几篇，就接着编号
+  els.btnNew.addEventListener('click', async () => {
+    if (state.dirty) await saveNow();
+    try {
+      const { id } = await api(`/api/nextid?date=${encodeURIComponent(todayStr())}`);
+      await openEntry(id);
+    } catch (err) {
+      showBanner('新建失败：' + err.message);
+    }
+  });
 
   els.btnExpandAll.addEventListener('click', () => expandAll(!allExpanded()));
 
@@ -1635,14 +1748,15 @@ function bind() {
 
   els.btnDelete.addEventListener('click', async () => {
     if (!state.current) return;
-    if (!window.confirm(`把这天的日记移到废纸篓？\n${fmtTitle(state.current)}`)) return;
+    const label = fmtTitle(state.current.slice(0, 10)) + (/^.+-\d+$/.test(state.current) ? ` 第${state.current.split('-').pop()}篇` : '');
+    if (!window.confirm(`把这一篇移到废纸篓？\n${label}`)) return;
     try {
       await api(`/api/entry?date=${encodeURIComponent(state.current)}`, { method: 'DELETE' });
       state.current = null;
       state.dirty = false;
-      await loadList();
-      const next = state.entries[0];
-      await openEntry(next ? next.date : todayStr());
+      const data = await loadList();
+      const next = data.items[0];
+      await openEntry(next ? next.id : todayStr());
     } catch (err) {
       showBanner('删除失败：' + err.message);
     }
@@ -1711,7 +1825,7 @@ function bind() {
       els.search.select();
     } else if (meta && e.key.toLowerCase() === 'n') {
       e.preventDefault();
-      openEntry(todayStr());
+      els.btnNew.click();
     }
   });
 

@@ -155,6 +155,24 @@ check('导出明文到仓库外的目录', () => {
   assert.ok(fs.readFileSync(file, 'utf8').includes('改了一版。'));
 });
 
+check('同一天可以写第二篇，编号自动递增', () => {
+  assert.strictEqual(vault.nextIdFor('2026-11-06'), '2026-11-06-2');
+  const id2 = vault.nextIdFor('2026-11-06');
+  vault.write(id2, { mood: '平静', body: '今天第二篇，完全不一样的内容。' }, 0);
+  assert.strictEqual(vault.read(id2).body, '今天第二篇，完全不一样的内容。');
+  assert.strictEqual(vault.read(id2).date, '2026-11-06');
+  assert.strictEqual(vault.read(id2).seq, 2);
+  // 第一篇没被动过
+  assert.ok(vault.read('2026-11-06').body.includes('改了一版。'));
+  // 列表里同一天两篇，序号 1、2
+  const same = vault.list().items.filter((i) => i.date === '2026-11-06');
+  assert.deepStrictEqual(same.map((i) => i.seq), [1, 2]);
+  assert.strictEqual(same[1].id, '2026-11-06-2');
+  // 再下一篇顺延到 3
+  assert.strictEqual(vault.nextIdFor('2026-11-06'), '2026-11-06-3');
+  assert.ok(fs.existsSync(path.join(vaultDir, '2026', '2026-11-06-2.md.enc')));
+});
+
 check('改密码：旧密码失效、新密码可用、日记不受影响', () => {
   vault.changePassword(PASSWORD, 'new-pass-456');
   const fresh = new EncryptedVault(vaultDir);

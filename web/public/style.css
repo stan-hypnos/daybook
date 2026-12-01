@@ -159,6 +159,8 @@ body {
   color: var(--ink-soft);
   padding: 6px 11px;
   cursor: pointer;
+  white-space: nowrap;
+  flex: 0 0 auto;
 }
 
 .ghost:hover, .btn:hover { color: var(--ink); border-color: var(--ink-faint); }
@@ -422,9 +424,26 @@ body {
   margin: 0;
 }
 
+.head-left { min-width: 0; }
+
+/* 同一天的第二篇：标题旁边挂个小牌子，不加长标题 */
+.seq-badge {
+  font-family: var(--ui-font);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0;
+  color: var(--accent);
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  padding: 1px 7px;
+  vertical-align: 7px;
+  margin-left: 4px;
+  white-space: nowrap;
+}
+
 .sub { margin-top: 5px; font-size: 11.5px; letter-spacing: 0.3px; color: var(--ink-faint); font-variant-numeric: tabular-nums; }
 
-.head-right { display: flex; gap: 8px; }
+.head-right { display: flex; gap: 8px; flex: 0 0 auto; }
 
 .meta-row { display: flex; gap: 16px; padding: 10px 32px 4px; align-items: flex-end; }
 
@@ -768,6 +787,14 @@ mark { background: var(--accent-soft); color: var(--accent); border-radius: 3px;
   color: var(--ink-soft);
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.4px;
+}
+
+/* 同一天的第二篇、第三篇：让人一眼看出这是另一篇，不是同一条 */
+.pill.is-seq {
+  background: transparent;
+  border: 1px solid var(--accent);
+  color: var(--accent);
+  font-weight: 600;
 }
 
 .meta-field input#time { width: 62px; min-width: 62px; font-variant-numeric: tabular-nums; }

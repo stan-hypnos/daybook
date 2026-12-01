@@ -237,6 +237,12 @@ async function handleApi(req, res, url) {
     return sendJson(res, 200, vault.read(date));
   }
 
+  // 同一天新起一篇：算出下一个没被占用的编号
+  if (route === 'nextid' && req.method === 'GET') {
+    const date = url.searchParams.get('date') || '';
+    return sendJson(res, 200, { id: vault.nextIdFor(date) });
+  }
+
   if (route === 'entry' && req.method === 'POST') {
     const body = await readBody(req);
     const mtime = vault.write(body.date, body, body.baseMtime);
