@@ -32,6 +32,11 @@ Quick start (macOS / Linux / Windows with Git Bash): `./start.command` — Windo
 
 ## 三十秒上手
 
+**想当成一个 App 用**：去 [Releases](../../releases/latest) 下 `Daybook-...-mac-arm64.dmg`（macOS）或 `...-win-x64.exe`（Windows），装完双击就是。桌面版里跑的就是这一套网页界面，功能一模一样，不用装 Node。
+
+**想自己跑源码**：下面这四步。
+
+
 1. 装 [Node.js](https://nodejs.org)（选 LTS 版本，装一次就够了）
 2. **双击 `start.command`**（Windows 双击 `start.bat`）
 3. 浏览器会自动打开 `http://127.0.0.1:7788`，第一次让你设密码（至少 6 位）

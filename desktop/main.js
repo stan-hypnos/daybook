@@ -1,198 +1,210 @@
 'use strict';
+/* Daybook 桌面版：把网页版原样装进一个窗口
+   启动本机服务（和双击 start.command 跑的是同一份 web/server.js），
+   窗口直接加载 http://127.0.0.1:<port> —— 界面就是网页版那一套，改一处两端都生效 */
 
-const { app, BrowserWindow, ipcMain, dialog, shell, nativeTheme } = require('electron');
-const fs = require('fs');
-const fsp = require('fs/promises');
+const { app, BrowserWindow, shell, dialog } = require('electron');
+const { spawn } = require('child_process');
+const http = require('http');
+const net = require('net');
 const path = require('path');
 const os = require('os');
 
-const store = require('../lib/store');
+const APP_ROOT = path.join(__dirname, '..');
+const SERVER = path.join(APP_ROOT, 'web', 'server.js');
+const PORT_FROM = 7788;
+const PORT_TRIES = 12;
 
-const DEFAULT_VAULT = path.join(os.homedir(), 'Documents', 'DiaryVault');
-const VAULT_OVERRIDE = process.env.DAYBOOK_VAULT ? path.resolve(process.env.DAYBOOK_VAULT) : null;
-
-let settings = { vaultPath: DEFAULT_VAULT, theme: 'system', preview: false };
-let watcher = null;
-let watchTimer = null;
 let mainWindow = null;
+let child = null;
+let childPort = null;
+let quitting = false;
 
-/* ------------------------------ settings ------------------------------ */
+/* --------------------------- 服务发现与启动 --------------------------- */
 
-const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
-
-async function loadSettings() {
-  try {
-    const parsed = JSON.parse(await fsp.readFile(settingsFile(), 'utf8'));
-    settings = { ...settings, ...parsed };
-  } catch {
-    /* 首次启动，用默认值 */
-  }
-  if (!settings.vaultPath) settings.vaultPath = DEFAULT_VAULT;
-  if (VAULT_OVERRIDE) settings.vaultPath = VAULT_OVERRIDE;
-  await fsp.mkdir(settings.vaultPath, { recursive: true });
-  store.setVault(settings.vaultPath);
-  return settings;
+function getJson(port) {
+  return new Promise((resolve) => {
+    const req = http.get(
+      { host: '127.0.0.1', port, path: '/api/status', timeout: 1200 },
+      (res) => {
+        let body = '';
+        res.on('data', (c) => (body += c));
+        res.on('end', () => {
+          try {
+            resolve(JSON.parse(body));
+          } catch {
+            resolve(null);
+          }
+        });
+      }
+    );
+    req.on('timeout', () => req.destroy());
+    req.on('error', () => resolve(null));
+  });
 }
 
-async function saveSettings(patch) {
-  settings = { ...settings, ...patch };
-  await fsp.mkdir(app.getPath('userData'), { recursive: true });
-  await fsp.writeFile(settingsFile(), JSON.stringify(settings, null, 2), 'utf8');
-  if (patch.vaultPath) {
-    await fsp.mkdir(settings.vaultPath, { recursive: true });
-    store.setVault(settings.vaultPath);
-    startWatcher();
+// 已经有一个 Daybook 服务在跑（比如用户自己双击过 start.command），直接用它
+async function findRunning() {
+  for (let i = 0; i < PORT_TRIES; i++) {
+    const port = PORT_FROM + i;
+    const st = await getJson(port);
+    if (st && typeof st.initialized === 'boolean') return port;
   }
-  return settings;
+  return null;
 }
 
-/* --------------------- 监听文件夹（Syncthing 改动） --------------------- */
+function portIsFree(port) {
+  return new Promise((resolve) => {
+    const srv = net.createServer();
+    srv.once('error', () => resolve(false));
+    srv.once('listening', () => srv.close(() => resolve(true)));
+    srv.listen(port, '127.0.0.1');
+  });
+}
 
-function startWatcher() {
-  if (watcher) {
-    try {
-      watcher.close();
-    } catch {
-      /* ignore */
+async function firstFreePort() {
+  for (let i = 0; i < PORT_TRIES; i++) {
+    const port = PORT_FROM + i;
+    if (await portIsFree(port)) return port;
+  }
+  return PORT_FROM + PORT_TRIES;
+}
+
+async function startServer() {
+  const port = await firstFreePort();
+  const env = {
+    ...process.env,
+    DAYBOOK_NO_OPEN: '1', // 不要在系统浏览器里再开一个
+    DAYBOOK_NO_PROBE: '1', // 端口探测由这边做过了
+    PORT: String(port),
+    ELECTRON_RUN_AS_NODE: '1', // 用 Electron 自带的 node 跑服务，不带 Node.js 也能用
+  };
+  child = spawn(process.execPath, [SERVER], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  child.stdout.on('data', (d) => process.stdout.write('[daybook] ' + d));
+  child.stderr.on('data', (d) => process.stderr.write('[daybook] ' + d));
+  child.on('exit', (code) => {
+    child = null;
+    if (!quitting) {
+      dialog.showErrorBox(
+        'Daybook 服务停止运行',
+        `本机服务退出了（退出码 ${code}）。日记文件没有被改动，重新打开 App 即可。`
+      );
     }
-    watcher = null;
+  });
+  return port;
+}
+
+async function waitForServer(port, deadlineMs = 12000) {
+  const started = Date.now();
+  while (Date.now() - started < deadlineMs) {
+    const st = await getJson(port);
+    if (st && typeof st.initialized === 'boolean') return st;
+    await new Promise((r) => setTimeout(r, 250));
   }
-  try {
-    watcher = fs.watch(settings.vaultPath, { recursive: true }, (event, filename) => {
-      if (filename && /\.tmp-\d+$/.test(String(filename))) return;
-      clearTimeout(watchTimer);
-      watchTimer = setTimeout(() => {
-        if (mainWindow && !mainWindow.isDestroyed()) {
-          mainWindow.webContents.send('vault:changed', { at: Date.now() });
-        }
-      }, 500);
-    });
-    watcher.on('error', () => {});
-  } catch {
-    /* 目录不存在或系统不支持递归监听：应用照常用，只是不自动刷新 */
-  }
+  return null;
 }
 
 /* ------------------------------- window ------------------------------- */
 
-function createWindow() {
+function createWindow(port) {
   mainWindow = new BrowserWindow({
     width: 1180,
-    height: 780,
+    height: 800,
     minWidth: 900,
     minHeight: 600,
-    title: 'Daybook 日记',
+    title: 'Daybook 日课',
     titleBarStyle: 'hiddenInset',
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#171614' : '#F7F4EE',
+    backgroundColor: '#F7F4EE',
     show: false,
     webPreferences: {
-      preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
       spellcheck: true,
     },
   });
 
-  mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+  mainWindow.loadURL(`http://127.0.0.1:${port}/`);
+  mainWindow.once('ready-to-show', () => mainWindow.show());
 
-  mainWindow.once('ready-to-show', () => {
-    mainWindow.show();
-    if (process.env.DAYBOOK_SNAP) {
-      setTimeout(async () => {
-        try {
-          if (process.env.DAYBOOK_METRICS) {
-            const metrics = await mainWindow.webContents.executeJavaScript(
-              `JSON.stringify({
-                 innerWidth,
-                 bodyScrollWidth: document.body.scrollWidth,
-                 statusbar: document.querySelector('.statusbar').getBoundingClientRect().toJSON(),
-                 deleteBtn: document.getElementById('btnDelete').getBoundingClientRect().toJSON(),
-                 scale: window.devicePixelRatio
-               })`
-            );
-            console.log('METRICS ' + metrics);
-          }
-          const image = await mainWindow.webContents.capturePage();
-          await fsp.writeFile(process.env.DAYBOOK_SNAP, image.toPNG());
-        } catch (err) {
-          console.error('snapshot failed', err);
-        }
-        app.quit();
-      }, 1500);
-    }
+  // 自检用：设 DAYBOOK_DEBUG=1 时，把窗口实际加载的地址和界面自检结果打到日志
+  if (process.env.DAYBOOK_DEBUG) {
+    mainWindow.webContents.once('did-finish-load', async () => {
+      const info = await mainWindow.webContents.executeJavaScript(
+        `JSON.stringify({
+           url: location.href,
+           title: document.title,
+           editor: !!document.querySelector('#editor'),
+           blk: document.querySelectorAll('.blk').length,
+           hasUnlock: !!document.querySelector('#unlockBtn, #passphrase, #unlock')
+         })`
+      );
+      console.log('SELFCHECK ' + info);
+    });
+  }
+
+  // 页面里的外链（比如 GitHub）走系统浏览器，不在 App 里开新窗口
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:/i.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
   });
 
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
-
-  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:/i.test(url)) shell.openExternal(url);
-    return { action: 'deny' };
-  });
 }
-
-/* --------------------------------- ipc --------------------------------- */
-
-ipcMain.handle('settings:get', async () => ({
-  ...settings,
-  version: app.getVersion(),
-  platform: process.platform,
-  home: os.homedir(),
-}));
-
-ipcMain.handle('settings:update', async (_e, patch) => saveSettings(patch || {}));
-
-ipcMain.handle('vault:choose', async () => {
-  const res = await dialog.showOpenDialog(mainWindow, {
-    title: '选择日记文件夹',
-    properties: ['openDirectory', 'createDirectory'],
-    defaultPath: settings.vaultPath,
-  });
-  if (res.canceled || !res.filePaths[0]) return null;
-  return saveSettings({ vaultPath: res.filePaths[0] });
-});
-
-ipcMain.handle('vault:reveal', async () => {
-  await shell.openPath(settings.vaultPath);
-  return true;
-});
-
-ipcMain.handle('vault:list', async () => ({
-  items: await store.listEntries(),
-  conflicts: await store.findConflicts(),
-  vaultPath: settings.vaultPath,
-}));
-
-ipcMain.handle('vault:search', async (_e, q) => store.searchEntries(q));
-
-ipcMain.handle('entry:read', async (_e, date) => store.readEntry(date));
-
-ipcMain.handle('entry:write', async (_e, date, data) => store.writeEntry(date, data));
-
-ipcMain.handle('entry:delete', async (_e, date) => {
-  const file = store.entryPath(date);
-  if (!fs.existsSync(file)) return { ok: true };
-  await shell.trashItem(file);
-  return { ok: true };
-});
 
 /* ------------------------------ lifecycle ------------------------------ */
 
-app.whenReady().then(async () => {
-  await loadSettings();
-  startWatcher();
-  createWindow();
-
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.focus();
+    }
   });
-});
+
+  app.whenReady().then(async () => {
+    // 安全：只允许本机回环地址，不监听局域网
+    delete process.env.DAYBOOK_HOST;
+
+    let port = await findRunning();
+    if (port) {
+      childPort = null; // 复用已有的服务，退出时不杀它
+    } else {
+      port = await startServer();
+      childPort = port;
+      const ok = await waitForServer(port);
+      if (!ok) {
+        dialog.showErrorBox(
+          '启动失败',
+          '本机日记服务没能在 12 秒内起来。请确认日记文件夹可写，或改用 start.command 启动。'
+        );
+        app.quit();
+        return;
+      }
+    }
+    createWindow(port);
+
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) createWindow(port);
+    });
+  });
+}
 
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') app.quit();
+  app.quit();
 });
 
 app.on('before-quit', () => {
-  if (watcher) watcher.close();
+  quitting = true;
+  if (child && childPort) {
+    try {
+      child.kill();
+    } catch {
+      /* ignore */
+    }
+  }
 });
