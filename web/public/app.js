@@ -509,9 +509,11 @@ function splitBlocks(src) {
     const line = lines[k];
     if (/^```/.test(line.trim())) fence = !fence;
     if (!fence && /^\s*$/.test(line)) {
-      // 空行夹在两段列表中间：留着它当同一块，层级才不会断
+      // 到底连了几个空行：1 个是段与段的正常分隔，多出来的每个 = 用户自己留的空段
+      let run = 1;
+      while (k + run < lines.length && /^\s*$/.test(lines[k + run])) run++;
       let next = null;
-      for (let j = k + 1; j < lines.length; j++) {
+      for (let j = k + run; j < lines.length; j++) {
         if (!/^\s*$/.test(lines[j])) {
           next = lines[j];
           break;
@@ -520,8 +522,8 @@ function splitBlocks(src) {
       const prevLine = cur.length ? cur[cur.length - 1] : null;
       const prevKind = prevLine ? listKindOf(prevLine) : '';
       const nextKind = next ? listKindOf(next) : '';
-      // 只有同一类列表（都是无序、或者都是有有序）才当作没断，符号换了就是两块
-      if (prevKind && nextKind && prevKind === nextKind) {
+      // 只有一个空行、且两侧是同一类列表：留着它当同一块，层级才不会断
+      if (run === 1 && prevKind && nextKind && prevKind === nextKind) {
         if (cur.length > 1) cur.push('');
         continue;
       }
@@ -529,12 +531,18 @@ function splitBlocks(src) {
         out.push(cur.join('\n'));
         cur = [];
       }
+      // 空白段：有前文、后面还有内容时，每多一个空行就补一个空块
+      if (out.length && next !== null) {
+        for (let i = 1; i < run; i++) out.push('');
+      }
+      k += run - 1;
       continue;
     }
     cur.push(line);
   }
   if (cur.length) out.push(cur.join('\n'));
-  return out.filter((b) => b.trim().length);
+  while (out.length && !String(out[out.length - 1]).trim()) out.pop();
+  return out;
 }
 
 function paintBlock(blk) {
@@ -788,6 +796,16 @@ function visibleTextBefore(blk, node, offset) {
   return n;
 }
 
+/** 块数组 → Markdown：正常块之间空一行，空块只补一个换行（等于用户自己留的空段） */
+function joinBlockSources(parts) {
+  let text = '';
+  parts.forEach((s, i) => {
+    if (i > 0) text += s ? '\n\n' : '\n';
+    text += s;
+  });
+  return text.trim();
+}
+
 /** 把当前选区换成 Markdown 源码：管它选的是句子还是半段，符号不丢 */
 function markdownOfSelection() {
   const sel = window.getSelection();
@@ -825,7 +843,7 @@ function markdownOfSelection() {
     }
     if (ei > si) parts.push(src.slice(si, ei));
   }
-  return parts.join('\n\n').replace(/\n{3,}/g, '\n\n').trim();
+  return joinBlockSources(parts);
 }
 
 function enterEdit(blk, ev, caretAtEnd) {
@@ -859,7 +877,7 @@ function commitEditing() {
 function getEditorMarkdown() {
   const blocks = Array.from(els.editor.querySelectorAll('.blk'));
   const parts = blocks.map((b) => (b === edState.editing ? nodeToMarkdown(b) : b.dataset.src || ''));
-  const text = parts.join('\n\n').replace(/\n{3,}/g, '\n\n').trim();
+  const text = joinBlockSources(parts);
   return text ? text + '\n' : '';
 }
 
