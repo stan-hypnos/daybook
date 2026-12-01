@@ -13,8 +13,8 @@
     "desktop": "electron .",
     "test": "node tools/test-store.js && node tools/test-vault.js && node tools/test-import.js && node tools/test-tidy.js",
     "demo": "node tools/seed-demo.js",
-    "dist:mac": "electron-builder --mac dmg zip",
-    "dist:win": "electron-builder --win nsis",
+    "dist:mac": "electron-builder --mac dmg zip --publish never",
+    "dist:win": "electron-builder --win nsis --publish never",
     "pack:dir": "electron-builder --dir"
   },
   "devDependencies": {
