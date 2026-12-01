@@ -1,0 +1,71 @@
+name: 🐛 Bug 反馈
+description: 打不开、写不进去、排版不对、导出出问题
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        > ⚠️ **不要把密码、日记正文、`.enc` 文件内容贴进 Issue。** 这是公开页面，贴出来等于公开。只要描述"我做了什么、看到什么"就够了。
+
+        如果是**忘记密码**，很遗憾——设计上就没有找回路径，master key 只用你的密码包裹，谁也解不开。这类问题不用开 Issue。
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: 平台
+      options:
+        - macOS（双击 start.command）
+        - Windows（双击 start.bat）
+        - Electron 桌面版
+        - 其它 / 命令行
+    validations:
+      required: true
+
+  - type: dropdown
+    id: how
+    attributes:
+      label: 从哪拿到的代码
+      options:
+        - 从 GitHub 下载 zip / clone 的最新版
+        - 之前的旧版本，没更新
+        - 不确定
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 双击 start.command，浏览器打开，输密码解锁
+        2. 新建一篇，输入 "- 第一项"，回车
+        3. 光标停在了奇怪的位置
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期待 vs 实际
+      placeholder: |
+        期待：回车后生成 "2. " 且光标在它后面
+        实际：光标跑到行首，要按三次右方向键
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: 版本 / 你大概什么时候下载的
+      placeholder: 例：v1.2.11 / 上周
+    validations:
+      required: false
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: 截图或终端输出（可选）
+      description: 截图直接拖进来。终端里的报错（不是日记内容）也可以贴。
+    validations:
+      required: false

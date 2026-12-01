@@ -1,7 +1,26 @@
-# 日课 · 加密日记（网页版）
+# 日课 · Daybook
 
-浏览器当界面，本机一个小服务负责读写磁盘。日记**以密文落盘**（AES-256-GCM），第一次打开设一个密码，之后每次打开都要解锁。
-Mac 和 Windows 跑的是同一套代码：双击一个脚本就能用，改界面改完刷新浏览器即可生效，不用打包、不用重装。
+**加密优先的本地日记：浏览器当界面，本机一个小服务读写磁盘，每篇日记以 AES-256-GCM 密文落盘。**
+**An encrypted, local-first diary. The browser is the UI, a tiny local Node service owns the disk, every entry is ciphertext at rest.**
+
+<p>
+  <img alt="Node" src="https://img.shields.io/badge/Node-18%2B-339933?logo=node.js&logoColor=white">
+  <img alt="no dependencies" src="https://img.shields.io/badge/runtime%20deps-none-success">
+  <img alt="AES-256-GCM" src="https://img.shields.io/badge/AES--256--GCM-envelope%20encryption-informational">
+  <img alt="Platform" src="https://img.shields.io/badge/macOS%20%7C%20Windows-supported-success">
+  <img alt="License" src="https://img.shields.io/badge/license-MIT-blue">
+</p>
+
+## English
+
+Daybook is a Markdown-flavoured diary that encrypts every entry on disk. Double-click a start script, the browser opens `http://127.0.0.1:7788`, you set a passphrase once and unlock on each launch. Entries are stored as `AES-256-GCM` ciphertext inside a plain folder — so Syncthing, Time Machine, or a stolen laptop only ever leak ciphertext. Passphrase = key; there is no recovery path, by design.
+
+- **No cloud, no account, no database.** A single Node process with zero runtime dependencies reads and writes files.
+- **Same code on macOS and Windows.** Edit CSS or JS, refresh the browser, done — no rebuild, no packaging.
+- **Export when you want plain text.** The export button decrypts into `~/Documents/Daybook-export-<timestamp>/` as ordinary Markdown, images rewritten to `../assets/...`.
+- **Optional Electron desktop build** lives in `desktop/`, and a GitHub Actions workflow builds `.dmg` / `.exe` on tag.
+
+Quick start (macOS / Linux / Windows with Git Bash): `./start.command` — Windows: double-click `start.bat`. Storage defaults to `~/Documents/DaybookVault`, override with `DAYBOOK_VAULT`.
 
 ## 它长什么样
 
@@ -9,12 +28,12 @@ Mac 和 Windows 跑的是同一套代码：双击一个脚本就能用，改界�
 
 ![浅色 · 编辑模式](screenshots/web-light.png)
 
-![深色 · 预览模式](screenshots/web-dark-preview.png)
+![深色 · 墨夜纸色](screenshots/web-dark.png)
 
 ## 三十秒上手
 
 1. 装 [Node.js](https://nodejs.org)（选 LTS 版本，装一次就够了）
-2. **双击桌面的 `Daybook.command`**（或 `~/Documents/Daybook/start.command`）
+2. **双击 `start.command`**（Windows 双击 `start.bat`）
 3. 浏览器会自动打开 `http://127.0.0.1:7788`，第一次让你设密码（至少 6 位）
 4. 开始写。服务在后台跑，那个终端窗口会自己关掉，不用管它；想停服务双击 `stop.command`
 
@@ -26,16 +45,13 @@ Mac 和 Windows 跑的是同一套代码：双击一个脚本就能用，改界�
 
 | 东西 | 位置 |
 | --- | --- |
-| 应用本体（改这里） | `~/Documents/Daybook/` |
-| 一键启动（桌面） | `~/Desktop/Daybook.command` |
-| 一键启动（应用目录） | `~/Documents/Daybook/start.command` |
-| 一键停止 | `~/Documents/Daybook/stop.command` |
-| 局域网启动 | `~/Documents/Daybook/start-lan.command` |
-| 你的日记 | `~/Documents/DiaryVault/` |
-| 图片附件（加密） | `~/Documents/DiaryVault/.daybook/assets/` |
+| 应用本体（改这里） | 项目目录 `Daybook/` |
+| 一键启动 | `start.command`（macOS）/ `start.bat`（Windows） |
+| 一键停止 | `stop.command` |
+| 局域网启动 | `start-lan.command` / `start-lan.bat` |
+| 你的日记 | `~/Documents/DaybookVault/`（可用 `DAYBOOK_VAULT` 改） |
+| 图片附件（加密） | `~/Documents/DaybookVault/.daybook/assets/` |
 | 导出/备份 | `~/Documents/Daybook-export-<时间戳>/` |
-
-Windows 那边把整个 `Daybook` 文件夹放到任一处，双击里面的 `start.bat` 即可（同样会自动打开浏览器）。
 
 ## 加密是怎么做的
 
@@ -47,8 +63,8 @@ Windows 那边把整个 `Daybook` 文件夹放到任一处，双击里面的 `st
                                           直接加密每一个日记文件
 ```
 
-- 日记文件：`DiaryVault/2026/2026-11-07.md.enc`，内容是 `{"v":1,"iv":...,"tag":...,"data":...}`
-- 密钥文件：`DiaryVault/.daybook/config.json`，只存盐和被 KEK 包裹后的主密钥
+- 日记文件：`DaybookVault/2026/2026-03-01.md.enc`，内容是 `{"v":1,"iv":...,"tag":...,"data":...}`
+- 密钥文件：`DaybookVault/.daybook/config.json`，只存盐和被 KEK 包裹后的主密钥
 - 改密码只重写 config.json，**不碰任何日记文件**，所以瞬间完成
 - 密码对不对，靠 GCM 认证判断，不用另存哈希
 - 首次设密码时，如果文件夹里已有明文 `.md`，会自动加密并归档原件到 `.daybook/plaintext-archive/<时间戳>/`
@@ -61,7 +77,7 @@ Windows 那边把整个 `Daybook` 文件夹放到任一处，双击里面的 `st
 ## 数据在哪
 
 ```
-~/Documents/DiaryVault/            默认位置，可用 DAYBOOK_VAULT 环境变量改
+~/Documents/DaybookVault/            默认位置，可用 DAYBOOK_VAULT 环境变量改
 ├── .daybook/
 │   ├── config.json                盐 + 包裹后的主密钥
 │   ├── trash/                     删除的日记（密文）
@@ -69,7 +85,7 @@ Windows 那边把整个 `Daybook` 文件夹放到任一处，双击里面的 `st
 ├── 2025/
 │   └── 2025-12-31.md.enc
 └── 2026/
-    └── 2026-11-07.md.enc
+    └── 2026-03-01.md.enc
 ```
 
 想拿明文做备份 / 迁移：界面左下角「导出」，会输出到 `~/Documents/Daybook-export-<时间戳>/`，按年份分目录的普通 `.md`，**图片一并解密到同级的 `assets/`**，正文里的链接自动改写成 `../assets/xxx.png`。整个文件夹拿去 Typora、Obsidian、VSCode 打开，图都在。导出目录**故意不放在仓库里**，免得明文又被同步出去。
@@ -96,7 +112,10 @@ Windows 那边把整个 `Daybook` 文件夹放到任一处，双击里面的 `st
 - 打 `# 标题`，回车那一瞬间就变成大标题；`**加粗**` 当场变粗、`- 项` 变成圆点、`> ` 变成引用、三个反引号的代码块直接显示成灰底代码框
 - **点到哪一段，那一段才露出源码**（例如 `**加粗**` 的星号），改完回车或点到别处，又变回排版好的样子
 - 回车断段；在一段中间按回车，会把后半截带到下一段
-- 列表里回车会自动续上 `- ` 或 `2. `
+- 列表里回车会自动续上 `- ` 或 `2. `；字母序号也认（`a. ` 回车就是 `b. `），缩进层级跟着走
+- `Tab` 加一级缩进、`Shift+Tab` 退一级，缩进后的子项照样自己续号；空的列表项再按回车就退出列表
+- 段首按退格：这一段并到上一段末尾，光标停在拼接处；如果这段是列表项，`- ` / `2. ` 符号会自动去掉
+- `⌘A` 选整篇、`⌘C` 复制出来就是 Markdown 源码（星号、井号都在，不是排过版的纯文本）
 
 ### 贴图片
 
@@ -191,8 +210,8 @@ DAYBOOK_PASSWORD=你的密码 node tools/tidy-once.js apply dup   # 真的删掉
 ### B. 两台各跑一份服务，日记文件夹用 Syncthing 同步
 
 1. 两台都装 [Syncthing](https://syncthing.net)（独立开源程序，不是本项目的依赖）
-2. Mac 上把 `~/Documents/DiaryVault` 加为共享文件夹，Windows 上接受共享，落到比如 `D:\DiaryVault`
-3. Windows 端设环境变量 `DAYBOOK_VAULT=D:\DiaryVault` 再启动 `start.bat`
+2. Mac 上把 `~/Documents/DaybookVault` 加为共享文件夹，Windows 上接受共享，落到比如 `D:\DaybookVault`
+3. Windows 端设环境变量 `DAYBOOK_VAULT=D:\DaybookVault` 再启动 `start.bat`
 4. 两台都用**同一个密码**？不必——但两边是各自独立的 `config.json`，主密钥不同，所以：
    - **正确做法**：只在一台设密码，设好后再让 Syncthing 同步整个文件夹（含 `.daybook/config.json`），另一台拿到同一份 config 就能用同一密码解锁
    - 如果各设各的密码，两边的 `.daybook/config.json` 会互相覆盖，最后只有一边能解开
@@ -244,6 +263,6 @@ npm run dist:win     # 需在 Windows 机器上或 GitHub Actions 里跑
 - 服务默认只监听 `127.0.0.1`；用 `--lan` 会监听所有网卡，**只在你信得过的网络里开**（同一 WiFi 下的其他人能访问到登录页，但仍需要密码）
 - 会话有效期：解锁后 8 小时无操作自动失效；关闭浏览器标签不会立刻锁定，需要手动点「锁定」
 - 导出明文是明文，导完记得处理掉
-- 网页版没有「在 Finder 里打开文件夹」按钮（浏览器做不到），需要时直接去 `~/Documents/DiaryVault`
+- 网页版没有「在 Finder 里打开文件夹」按钮（浏览器做不到），需要时直接去 `~/Documents/DaybookVault`
 - 图片以密文存在 `.daybook/assets/`；导出时会把它们解密成 `assets/` 下的真文件，但注意这就等于在磁盘上留了明文图片，导完记得处理
 - 外链图片（`https://...`）默认不加载（CSP 只放行同源和 data URI），贴了会显示成破图；要长期保存就粘贴本地图片
