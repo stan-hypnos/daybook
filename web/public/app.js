@@ -1190,6 +1190,17 @@ async function openEntry(id, { force = false } = {}) {
   if (!entry.exists) els.editor.focus();
 }
 
+/** 「今天」「新一篇」：时间还空着就按此刻补上。
+ *  已经有时间的不动——那一篇写的时候就是那个点，改成现在等于篡改记录。 */
+function stampNowTime() {
+  if (String(els.time.value || '').trim()) return;
+  const d = new Date();
+  els.time.value = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  state.dirty = true;
+  setSaveState('dirty');
+  scheduleSave();
+}
+
 /** 某一天最后写的那一篇（列表里同一天按序号升序） */
 function latestIdForDate(date) {
   const items = state.entries.filter((e) => e.date === date);
@@ -1222,7 +1233,7 @@ async function saveNow() {
     body: getEditorMarkdown(),
     baseMtime: state.fileMtime || 0,
   };
-  const hasContent = payload.body.trim() || payload.mood || payload.weather || payload.time || payload.tags.length;
+  const hasContent = payload.body.trim() || payload.mood || payload.weather || payload.tags.length;
   if (!hasContent && !state.fileMtime) {
     state.dirty = false;
     setSaveState('idle');
@@ -1645,6 +1656,7 @@ function bind() {
 
   els.btnToday.addEventListener('click', async () => {
     await openEntry(latestIdForDate(todayStr()));
+    stampNowTime();
     if (!state.entries.some((e) => e.date === todayStr())) {
       // 今天还是空的：提醒怎么再起一篇
       showBanner('今天还没写。写满一篇后想接着写，点右边「新一篇」。', null, null);
@@ -1657,6 +1669,7 @@ function bind() {
     try {
       const { id } = await api(`/api/nextid?date=${encodeURIComponent(todayStr())}`);
       await openEntry(id);
+      stampNowTime();
     } catch (err) {
       showBanner('新建失败：' + err.message);
     }
